@@ -1,0 +1,107 @@
+﻿name: Package GR Repacker 2.1 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (example: 1.0.0)"
+        required: true
+        type: string
+
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set release version
+        id: release
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PUSH_TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $version = $env:INPUT_VERSION.Trim()
+
+            if ($version -notmatch '^v') {
+              $version = "v$version"
+            }
+          }
+          else {
+            $version = $env:PUSH_TAG
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Create ZIP archive
+        shell: pwsh
+        run: |
+          $zip = "GR-Repacker-2.1-${{ steps.release.outputs.version }}.zip"
+
+          $files = Get-ChildItem -Path . -Force |
+            Where-Object {
+              $_.Name -ne ".git" -and
+              $_.Name -ne $zip
+            }
+
+          if (!$files) {
+            throw "No repository files were found to package."
+          }
+
+          Compress-Archive `
+            -Path $files.FullName `
+            -DestinationPath $zip `
+            -Force
+
+      - name: Publish Professional GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: GR Repacker 2.1 ${{ steps.release.outputs.version }}
+          body: |
+            # GR Repacker 2.1 — ${{ steps.release.outputs.version }}
+
+            ## Official Software Release
+
+            GR Repacker 2.1 is developed and maintained by GR Studios AI LLC.
+
+            This release provides the complete Repacker project in a single downloadable ZIP archive.
+
+            ## Package Highlights
+
+            - Complete repository package.
+            - Application source files and supporting resources.
+            - Organized project files.
+            - Version-specific ZIP distribution.
+
+            ## Installation
+
+            1. Download the ZIP archive from the Assets section.
+            2. Extract the archive to your preferred directory.
+            3. Follow the included project instructions to set up and run the application.
+
+            ## Release Information
+
+            - **Product:** GR Repacker 2.1
+            - **Version:** ${{ steps.release.outputs.version }}
+            - **Release Type:** Official Software Release
+            - **Developer:** GR Studios AI LLC
+
+            ---
+
+            **GR Studios AI LLC**
+            *Where Imagination Meets Intelligence.*
+          files: GR-Repacker-2.1-${{ steps.release.outputs.version }}.zip
+          fail_on_unmatched_files: true
