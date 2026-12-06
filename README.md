@@ -1,80 +1,67 @@
 # Repacker 2.1
 
-GR Studios AI Repacker is a Windows toolkit for compressing files and packaging games, software, music, and movies for distribution.
+**GR Studios AI Repacker** is a Windows toolkit for compressing files and packaging games, software, music, and movies for distribution.
 
-## What's included
+## What's Included
 
-| Component | What it does |
-| --- | --- |
+| Component | Description |
+|---|---|
 | **GR Studios AI Compressor** | Compress files using FreeArc presets and verify the finished archive. |
-| **Offline Inno Setup scripts** | Package files for installation without an internet connection. |
-| **Custom game launcher** | Give packaged games a branded launch screen. |
+| **Offline Inno Setup Scripts** | Package files for installation without an internet connection. |
+| **Custom Game Launcher** | Give packaged games a branded launch screen. |
 | **GR Catgirl Player** | Play music and videos with mixed playlists, fullscreen playback, shuffle, repeat, an equalizer, and audio visualizers. |
 
-<<<<<<< HEAD
 ## Important: Changelog Required
 
 **You must edit the changelog for your repack.**
 
-The changelog is located here:
+The changelog is located in:
 
-```text
-Your Drive Letter Goes Here:\Your Dir Goes Here!\Repaker v2.1\Output
-```
+`Your Drive Letter Goes Here:\Your Dir Goes Here!\Repaker v2.1\Output`
 
 Replace the placeholders with your actual drive letter and directory.
 
-Before distributing your repack, make sure you edit the changelog to accurately document the changes and updates included in your repack.
+Before distributing your repack, make sure the changelog accurately documents the changes and updates included in your repack.
 
-=======
->>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
-## Planned
+## Planned Features
 
-- **Online installer support** for downloading package files during setup.
+- **Online installer support:** Downloading package files during setup.
 
-<<<<<<< HEAD
 ## Extras
 
-# Repacker By GR Studios AI v2.1
+### Repacker By GR Studios AI v2.1
 
-### License Information
+#### License Information
 
-**Inno Setup is licensed under the MIT.**
+**Inno Setup — MIT**
 
 Copyright (c) 1997-2018 Jordan Russell. All rights reserved.
 
 Portions Copyright (c) 2000-2018 Martijn Laan. All rights reserved.
 
-**QuickSFV is licensed under the MIT.**
+**QuickSFV — MIT**
 
 Copyright (c) 2008 quicksfv@hotmail.com
 
-**Notpade++ is licensed under the MIT.**
+**Notpade++ — MIT**
 
-Copyright (c) 2020 Don HO <don.h@free.fr>
+Copyright (c) 2020 Don HO <don.ho@free.fr>
 
 Copyright (c) 2000, 2001, 2002, 2007, 2008 Free Software Foundation, Inc. https://fsf.org/
 
-https://npp-user-manual.org/docs/license/
+- [Notepad++ License Information](https://npp-user-manual.org/docs/license/)
+- [Notepad++ Author](https://notepad-plus-plus.org/author/)
 
-https://notepad-plus-plus.org/author/
+### 1. User Agreement
 
-## 1. User Agreement
+#### 1.1 Donationware
 
-### 1.1 donationware
+This program is donationware. That means you can copy it as often as you want and give it to any persons you'd like to.
 
-This program is donationware. That means, you can copy it as often as you want and give it to any persons you'd like to.
+**BUT:** You are not allowed to sell, rent, or change the code to this application!
 
-BUT: You are not allowed to sell, rent, or change the code to this application!!
-
-=======
->>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
 ## Credits
 
 Developed by **GR Studios AI LLC**.
 
-<<<<<<< HEAD
 *Where Imagination Meets Intelligence.*
-=======
-*Where Imagination Meets Intelligence.*
->>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
