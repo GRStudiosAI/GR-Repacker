@@ -96,9 +96,15 @@ begin
 end;
 
 procedure CurStepChanged2(CurStep: TSetupStep);
+<<<<<<< HEAD
 var Comps1,Comps2,Comps3:longword;
 #ifdef Components
     TmpValue:longword;
+=======
+var Comps1,Comps2,Comps3:longword;
+#ifdef Components
+    TmpValue:longword;
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
 #endif
 begin
   if CurStep = ssInstall then begin
@@ -199,4 +205,8 @@ begin
     ImgPBDelete(NewPB);
    ImgPBDelete(NewPB2);
   end;
+<<<<<<< HEAD
 end;
+=======
+end;
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979

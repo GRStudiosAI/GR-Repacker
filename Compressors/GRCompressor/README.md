@@ -22,4 +22,8 @@ The script builds `Compressor.exe`. Archive creation requires a compatible FreeA
 
 The compressor source and build scripts are available under the [MIT License](LICENSE). Third-party utilities and artwork retain their respective terms.
 
+<<<<<<< HEAD
 Developed by **GR Studios AI LLC**.
+=======
+Developed by **GR Studios AI LLC**.
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979

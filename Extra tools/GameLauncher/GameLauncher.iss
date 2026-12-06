@@ -84,4 +84,8 @@ begin
     MainForm.Free;
   end;
 end;
+<<<<<<< HEAD
 
+=======
+
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979

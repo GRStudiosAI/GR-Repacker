@@ -11,6 +11,7 @@ GR Studios AI Repacker is a Windows toolkit for compressing files and packaging 
 | **Custom game launcher** | Give packaged games a branded launch screen. |
 | **GR Catgirl Player** | Play music and videos with mixed playlists, fullscreen playback, shuffle, repeat, an equalizer, and audio visualizers. |
 
+<<<<<<< HEAD
 ## Important: Changelog Required
 
 **You must edit the changelog for your repack.**
@@ -25,10 +26,13 @@ Replace the placeholders with your actual drive letter and directory.
 
 Before distributing your repack, make sure you edit the changelog to accurately document the changes and updates included in your repack.
 
+=======
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
 ## Planned
 
 - **Online installer support** for downloading package files during setup.
 
+<<<<<<< HEAD
 ## Extras
 
 # Repacker By GR Studios AI v2.1
@@ -63,8 +67,14 @@ This program is donationware. That means, you can copy it as often as you want a
 
 BUT: You are not allowed to sell, rent, or change the code to this application!!
 
+=======
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
 ## Credits
 
 Developed by **GR Studios AI LLC**.
 
+<<<<<<< HEAD
 *Where Imagination Meets Intelligence.*
+=======
+*Where Imagination Meets Intelligence.*
+>>>>>>> 54315b947b8ef42c48e9aae2ad16b5e6577a5979
