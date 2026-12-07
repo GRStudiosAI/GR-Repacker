@@ -162,8 +162,10 @@ jobs:
               def markdown_link(match):
                   label = clean_text(match.group(1))
                   url = match.group(2).strip()
+
                   if valid_url(url):
                       links.append((label or "Download", url))
+
                   return label or "Download"
 
               value = re.sub(
@@ -174,17 +176,24 @@ jobs:
 
               def plain_link(match):
                   url = match.group(0).rstrip(".,;:!?)")
+
                   if valid_url(url):
                       links.append(("Download", url))
+
                   return ""
 
-              value = re.sub(r'https?://[^\s<>]+', plain_link, value)
+              value = re.sub(
+                  r'https?://[^\s<>]+',
+                  plain_link,
+                  value
+              )
+
               return clean_text(value), links
 
           def make_embed(title, description, logo_url, footer, timestamp):
               embed = {
                   "title": title[:256],
-                  "description": description[:4096],
+                  "description": description,
                   "color": PURPLE,
                   "footer": {
                       "text": footer
@@ -192,24 +201,24 @@ jobs:
                   "timestamp": timestamp
               }
 
-              # Discord thumbnail displays on the RIGHT side of the embed.
+              # Discord displays the thumbnail on the right.
               if valid_url(logo_url):
-                  embed["thumbnail"] = {"url": logo_url}
+                  embed["thumbnail"] = {
+                      "url": logo_url
+                  }
                   embed["footer"]["icon_url"] = logo_url
 
               return embed
 
-          def send_webhook(webhook, embeds, logo_url, mention=False):
+          def send_webhook(webhook, embeds, logo_url):
               payload = {
                   "username": "GR Studios AI Releases",
+                  "content": "@everyone",
+                  "allowed_mentions": {
+                      "parse": ["everyone"]
+                  },
                   "embeds": embeds
               }
-
-              if mention:
-                  payload["content"] = "@everyone"
-                  payload["allowed_mentions"] = {
-                      "parse": ["everyone"]
-                  }
 
               if valid_url(logo_url):
                   payload["avatar_url"] = logo_url
@@ -228,15 +237,63 @@ jobs:
               )
 
               with urllib.request.urlopen(request, timeout=30) as response:
-                  print(f"Discord response: HTTP {response.status}")
+                  print(
+                      f"Discord announcement sent: HTTP {response.status}"
+                  )
+
+          def make_copy_boxes(entries):
+              if not entries:
+                  return "No entries supplied."
+
+              boxes = []
+
+              for entry in entries:
+                  # Prevent user input from accidentally closing a code box.
+                  safe_entry = entry.replace("```", "'''").strip()
+
+                  boxes.append(
+                      f"```text\n{safe_entry}\n```"
+                  )
+
+              # Blank line between individual copyable boxes.
+              return "\n\n".join(boxes)
+
+          def parse_automatic_release(body):
+              whats_new = []
+              release_notes = []
+              section = "notes"
+
+              for line in (body or "").splitlines():
+                  heading = line.strip().lower()
+                  normalized = heading.lstrip("# ").strip()
+
+                  if normalized.startswith("what's new"):
+                      section = "whats_new"
+                      continue
+
+                  if normalized.startswith("release notes"):
+                      section = "notes"
+                      continue
+
+                  if not line.strip():
+                      continue
+
+                  if section == "whats_new":
+                      whats_new.append(line.strip())
+                  else:
+                      release_notes.append(line.strip())
+
+              return whats_new, release_notes
 
           event = os.environ.get("EVENT_NAME", "")
           webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
           logo_url = os.environ.get("SERVER_LOGO_URL", "").strip()
+
           repository = os.environ.get(
               "REPOSITORY",
               "GRStudiosAI/GR-Repacker"
           )
+
           server_url = os.environ.get(
               "SERVER_URL",
               "https://github.com"
@@ -247,30 +304,40 @@ jobs:
               sys.exit(1)
 
           webhook_host = urlsplit(webhook).hostname or ""
+
           if webhook_host not in (
               "discord.com",
               "discordapp.com",
               "canary.discord.com",
               "ptb.discord.com"
           ):
-              print("ERROR: The URL is not a Discord webhook.")
+              print("ERROR: Invalid Discord webhook host.")
               sys.exit(1)
 
+          # ----------------------------------------
+          # MANUAL RELEASE
+          # ----------------------------------------
+
           if event == "workflow_dispatch":
+
               project = (
                   os.environ.get("MANUAL_PROJECT_NAME", "").strip()
                   or "GR Repaker"
               )
+
               release_name = (
                   os.environ.get("MANUAL_RELEASE_NAME", "").strip()
-                  or "Software Release Announcement"
+                  or "GR Studios AI LLC — Software Release Announcement"
               )
+
               version = (
                   os.environ.get("MANUAL_RELEASE_TAG", "").strip()
                   or "Latest"
               )
+
               release_url = os.environ.get(
-                  "MANUAL_RELEASE_URL", ""
+                  "MANUAL_RELEASE_URL",
+                  ""
               ).strip()
 
               whats_new = [
@@ -285,53 +352,44 @@ jobs:
 
               published_at = datetime.now(timezone.utc)
 
+          # ----------------------------------------
+          # AUTOMATIC GITHUB RELEASE
+          # ----------------------------------------
+
           else:
+
               project = (
                   os.environ.get("AUTO_PROJECT_NAME", "").strip()
                   or "GR Repaker"
               )
+
               release_name = (
                   os.environ.get("AUTO_RELEASE_NAME", "").strip()
-                  or "Software Release Announcement"
+                  or "GR Studios AI LLC — Software Release Announcement"
               )
+
               version = (
                   os.environ.get("AUTO_RELEASE_TAG", "").strip()
                   or "Latest"
               )
+
               release_url = os.environ.get(
-                  "AUTO_RELEASE_URL", ""
+                  "AUTO_RELEASE_URL",
+                  ""
               ).strip()
 
-              body = os.environ.get("AUTO_RELEASE_BODY", "").strip()
+              body = os.environ.get(
+                  "AUTO_RELEASE_BODY",
+                  ""
+              )
 
-              # Automatic releases can use headings in the GitHub
-              # release description to separate the two sections.
-              whats_new = []
-              release_notes = []
+              whats_new, release_notes = parse_automatic_release(body)
 
-              current_section = "notes"
+              raw_date = os.environ.get(
+                  "AUTO_RELEASE_DATE",
+                  ""
+              ).strip()
 
-              for line in body.splitlines():
-                  heading = line.strip().lower()
-
-                  if heading.lstrip("# ").startswith("what's new"):
-                      current_section = "whats_new"
-                      continue
-
-                  if heading.lstrip("# ").startswith("release notes"):
-                      current_section = "notes"
-                      continue
-
-                  if line.strip():
-                      if current_section == "whats_new":
-                          whats_new.append(line.strip())
-                      else:
-                          release_notes.append(line.strip())
-
-              if not whats_new and release_notes:
-                  whats_new = release_notes[:]
-              
-              raw_date = os.environ.get("AUTO_RELEASE_DATE", "").strip()
               if raw_date:
                   published_at = datetime.fromisoformat(
                       raw_date.replace("Z", "+00:00")
@@ -339,88 +397,122 @@ jobs:
               else:
                   published_at = datetime.now(timezone.utc)
 
+          # ----------------------------------------
+          # RELEASE URL
+          # ----------------------------------------
+
           if not valid_url(release_url):
+
               if version != "Latest":
                   release_url = (
                       f"{server_url}/{repository}/releases/tag/{version}"
                   )
               else:
-                  release_url = f"{server_url}/{repository}/releases"
+                  release_url = (
+                      f"{server_url}/{repository}/releases"
+                  )
+
+          # ----------------------------------------
+          # DATE AND FOOTER
+          # ----------------------------------------
 
           central_date = published_at.astimezone(CENTRAL_TIME)
+
           date_text = central_date.strftime("%B %d, %Y")
+
           time_text = (
-              central_date.strftime("%I:%M %p").lstrip("0") + " CT"
+              central_date.strftime("%I:%M %p").lstrip("0")
+              + " CT"
           )
-          timestamp = published_at.astimezone(timezone.utc).isoformat()
+
+          timestamp = published_at.astimezone(
+              timezone.utc
+          ).isoformat()
 
           footer = (
               f"{SERVER_NAME} • {date_text} • {time_text}"
           )
 
-          # Extract actual links from the entered sections.
+          # ----------------------------------------
+          # CLEAN ENTRIES AND COLLECT LINKS
+          # ----------------------------------------
+
           collected_links = []
 
-          def prepare_entry(value):
-              cleaned, found_links = extract_links(value)
-              collected_links.extend(found_links)
-              return cleaned
+          def prepare_entries(entries):
+              cleaned_entries = []
 
-          whats_new = [
-              prepare_entry(item)
-              for item in whats_new
-              if item.strip()
-          ]
+              for entry in entries:
+                  if not entry.strip():
+                      continue
 
-          release_notes = [
-              prepare_entry(item)
-              for item in release_notes
-              if item.strip()
-          ]
+                  cleaned, links = extract_links(entry)
 
-          # Main announcement card.
+                  if cleaned:
+                      cleaned_entries.append(cleaned)
+
+                  collected_links.extend(links)
+
+              return cleaned_entries
+
+          whats_new = prepare_entries(whats_new)
+          release_notes = prepare_entries(release_notes)
+
+          # ----------------------------------------
+          # EMBED 1: MAIN ANNOUNCEMENT
+          # ----------------------------------------
+
+          main_description = (
+              "We're excited to announce a new release!\n\n"
+              f"**Project:** {project}\n"
+              f"**Version:** {version}\n"
+              f"**Release Date:** {date_text}"
+          )
+
           main_embed = make_embed(
               release_name,
-              (
-                  "We're excited to announce a new release!\n\n"
-                  f"**Project:** {project}\n"
-                  f"**Version:** {version}\n"
-                  f"**Release Date:** {date_text}"
-              ),
+              main_description,
               logo_url,
               footer,
               timestamp
           )
 
-          # Every manual What's New field becomes its own embed.
-          whats_new_embeds = []
+          # ----------------------------------------
+          # EMBED 2: ONE WHAT'S NEW HEADING
+          # WITH MULTIPLE SEPARATE COPY BOXES
+          # ----------------------------------------
 
-          for index, entry in enumerate(whats_new, start=1):
-              whats_new_embeds.append(
-                  make_embed(
-                      f"What's New • {index}",
-                      entry,
-                      logo_url,
-                      footer,
-                      timestamp
-                  )
-              )
+          whats_new_description = make_copy_boxes(whats_new)
 
-          # Every manual Release Notes field becomes its own embed.
-          release_note_embeds = []
+          whats_new_embed = make_embed(
+              "What's New",
+              whats_new_description,
+              logo_url,
+              footer,
+              timestamp
+          )
 
-          for index, entry in enumerate(release_notes, start=1):
-              release_note_embeds.append(
-                  make_embed(
-                      f"Release Notes • {index}",
-                      entry,
-                      logo_url,
-                      footer,
-                      timestamp
-                  )
-              )
+          # ----------------------------------------
+          # EMBED 3: ONE RELEASE NOTES HEADING
+          # WITH MULTIPLE SEPARATE COPY BOXES
+          # ----------------------------------------
 
-          # Download links are kept in their own embed.
+          release_notes_description = make_copy_boxes(
+              release_notes
+          )
+
+          release_notes_embed = make_embed(
+              "Release Notes",
+              release_notes_description,
+              logo_url,
+              footer,
+              timestamp
+          )
+
+          # ----------------------------------------
+          # EMBED 4: DOWNLOAD / RELEASE
+          # ----------------------------------------
+
           download_links = []
 
           if valid_url(release_url):
@@ -435,66 +527,74 @@ jobs:
               ):
                   download_links.append((label, url))
 
-          download_embed = None
+          download_description = "\n\n".join(
+              f"[{label.replace('[', '').replace(']', '')}]({url})"
+              for label, url in download_links
+          )
 
-          if download_links:
-              download_description = "\n\n".join(
-                  f"[{label.replace('[', '').replace(']', '')}]({url})"
-                  for label, url in download_links
-              )
+          download_embed = make_embed(
+              "Download / Release",
+              download_description or "No download links supplied.",
+              logo_url,
+              footer,
+              timestamp
+          )
 
-              download_embed = make_embed(
-                  "Download / Release",
-                  download_description,
-                  logo_url,
-                  footer,
-                  timestamp
-              )
+          # ----------------------------------------
+          # FINAL DISCORD MESSAGE
+          # ALL FOUR EMBEDS IN ONE MESSAGE
+          # ----------------------------------------
 
-          # Discord allows a maximum of 10 embeds per message.
-          # Use two messages when necessary so no section is discarded.
-          first_message = [main_embed] + whats_new_embeds
+          embeds = [
+              main_embed,
+              whats_new_embed,
+              release_notes_embed,
+              download_embed
+          ]
 
-          second_message = release_note_embeds[:]
+          # Discord embed description limit is 4096 characters.
+          for embed in embeds:
+              if len(embed["description"]) > 4096:
+                  print(
+                      f"ERROR: The '{embed['title']}' section "
+                      "exceeds Discord's 4096-character limit."
+                  )
+                  print(
+                      "Shorten the entries and try again. "
+                      "No entries have been silently removed."
+                  )
+                  sys.exit(1)
 
-          if download_embed:
-              second_message.append(download_embed)
-
-          if len(first_message) > 10 or len(second_message) > 10:
-              print("ERROR: Too many entries for Discord's 10-embed limit.")
-              print("Reduce the number of entries and try again.")
+          if len(embeds) > 10:
+              print("ERROR: Discord allows a maximum of 10 embeds.")
               sys.exit(1)
 
+          # Send exactly ONE webhook message.
           try:
               send_webhook(
                   webhook,
-                  first_message,
-                  logo_url,
-                  mention=True
+                  embeds,
+                  logo_url
               )
 
-              if second_message:
-                  send_webhook(
-                      webhook,
-                      second_message,
-                      logo_url,
-                      mention=False
-                  )
-
               print("Release announcement completed successfully.")
-              print(f"What's New entries: {len(whats_new_embeds)}")
-              print(f"Release Notes entries: {len(release_note_embeds)}")
+              print("Discord messages sent: 1")
+              print("Embeds sent: 4")
+              print(f"What's New boxes: {len(whats_new)}")
+              print(f"Release Notes boxes: {len(release_notes)}")
 
           except urllib.error.HTTPError as error:
-              body = error.read().decode(
+              response_body = error.read().decode(
                   "utf-8",
                   errors="replace"
               )
+
               print(f"Discord webhook failed: HTTP {error.code}")
-              print(body)
+              print(response_body)
               sys.exit(1)
 
           except Exception as error:
               print(f"Discord webhook failed: {error}")
               sys.exit(1)
+
           PY
