@@ -43,11 +43,14 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
 
           EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
 
           AUTO_RELEASE_NAME: ${{ github.event.release.name }}
           AUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
           AUTO_RELEASE_URL: ${{ github.event.release.html_url }}
           AUTO_RELEASE_NOTES: ${{ github.event.release.body }}
+          AUTO_RELEASE_DATE: ${{ github.event.release.published_at }}
           AUTO_PROJECT_NAME: ${{ github.event.repository.name }}
 
           MANUAL_RELEASE_NAME: ${{ inputs.release_name }}
@@ -60,12 +63,23 @@ jobs:
           python - <<'PY'
           import json
           import os
+          import re
           import sys
           import urllib.request
           import urllib.error
+          from datetime import datetime, timezone
+          from zoneinfo import ZoneInfo
           from urllib.parse import urlsplit
 
+          SERVER_NAME = "GR Studios AI LLC"
+          CENTRAL_TIME = ZoneInfo("America/Chicago")
+
+          # Purple Discord embed color.
+          PURPLE = 0x8B5CF6
+
           event = os.environ.get("EVENT_NAME", "")
+          repository = os.environ.get("REPOSITORY", "GRStudiosAI/GR-Repacker")
+          server_url = os.environ.get("SERVER_URL", "https://github.com")
 
           if event == "workflow_dispatch":
               project_name = os.environ.get("MANUAL_PROJECT_NAME") or "GR Repaker"
@@ -73,12 +87,22 @@ jobs:
               release_tag = os.environ.get("MANUAL_RELEASE_TAG") or "Latest"
               release_url = os.environ.get("MANUAL_RELEASE_URL") or ""
               release_notes = os.environ.get("MANUAL_RELEASE_NOTES") or "A new release is available."
+              published_at = datetime.now(timezone.utc)
           else:
               project_name = os.environ.get("AUTO_PROJECT_NAME") or "GR Repaker"
               release_name = os.environ.get("AUTO_RELEASE_NAME") or ""
               release_tag = os.environ.get("AUTO_RELEASE_TAG") or "Latest"
               release_url = os.environ.get("AUTO_RELEASE_URL") or ""
               release_notes = os.environ.get("AUTO_RELEASE_NOTES") or "A new release is available."
+
+              raw_date = os.environ.get("AUTO_RELEASE_DATE")
+
+              if raw_date:
+                  published_at = datetime.fromisoformat(
+                      raw_date.replace("Z", "+00:00")
+                  )
+              else:
+                  published_at = datetime.now(timezone.utc)
 
           webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
 
@@ -93,37 +117,70 @@ jobs:
               or parsed.hostname not in ("discord.com", "discordapp.com")
               or not parsed.path.startswith("/api/webhooks/")
           ):
-              print("ERROR: The configured secret does not look like a standard Discord webhook URL.")
-              print("Expected format: https://discord.com/api/webhooks/...")
+              print("ERROR: Invalid Discord webhook URL.")
               sys.exit(1)
 
+          if not release_url:
+              if release_tag != "Latest":
+                  release_url = (
+                      f"{server_url}/{repository}/releases/tag/{release_tag}"
+                  )
+              else:
+                  release_url = f"{server_url}/{repository}/releases"
+
+          release_parts = urlsplit(release_url)
+
+          if (
+              release_parts.scheme != "https"
+              or not release_parts.netloc
+          ):
+              print("ERROR: Invalid release URL.")
+              sys.exit(1)
+
+          # Remove bold Markdown formatting while preserving normal text.
+          release_notes = re.sub(
+              r"(\*\*|__)(.*?)\1",
+              r"\2",
+              release_notes,
+              flags=re.DOTALL
+          ).strip()
+
+          if not release_notes:
+              release_notes = "A new release is available."
+
+          release_notes = release_notes[:3500]
+
+          local_date = published_at.astimezone(CENTRAL_TIME)
+
+          formatted_date = local_date.strftime("%B %d, %Y")
+          formatted_time = local_date.strftime("%I:%M %p %Z").lstrip("0")
+
+          # Compact release announcement embed.
           embed = {
-              "title": (release_name or release_tag)[:256],
-              "description": release_notes[:4000],
-              "fields": [
-                  {
-                      "name": "Project",
-                      "value": project_name[:1024],
-                      "inline": True
-                  },
-                  {
-                      "name": "Version",
-                      "value": release_tag[:1024],
-                      "inline": True
-                  }
-              ],
+              "author": {
+                  "name": SERVER_NAME
+              },
+              "title": f"🚀 {project_name} • {release_tag}"[:256],
+              "url": release_url,
+              "description": (
+                  f"{release_notes}\n\n"
+                  f"[**View Release / Download ↗**]({release_url})"
+              ),
+              "color": PURPLE,
+              "timestamp": published_at.astimezone(timezone.utc).isoformat(),
               "footer": {
-                  "text": "GR Studios AI LLC"
+                  "text": (
+                      f"{repository} • "
+                      f"{formatted_date} at {formatted_time}"
+                  )
               }
           }
 
-          if release_url:
-              embed["url"] = release_url
-
           payload = {
               "username": "GR Studios AI Releases",
+              "content": "@everyone",
               "allowed_mentions": {
-                  "parse": []
+                  "parse": ["everyone"]
               },
               "embeds": [embed]
           }
@@ -134,27 +191,32 @@ jobs:
               headers={
                   "Content-Type": "application/json",
                   "Accept": "application/json",
-                  "User-Agent": "DiscordBot (https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
+                  "User-Agent": (
+                      "DiscordBot "
+                      "(https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
+                  )
               },
               method="POST"
           )
 
           try:
               with urllib.request.urlopen(request, timeout=30) as response:
-                  print("Discord announcement sent successfully.")
+                  print("Discord release announcement sent successfully.")
                   print("HTTP status:", response.status)
+                  print("Project:", project_name)
+                  print("Repository:", repository)
+                  print("Purple embed enabled.")
+                  print("@everyone notification included.")
+                  print("Publication time:", formatted_date, formatted_time)
 
           except urllib.error.HTTPError as error:
               print("Discord webhook failed.")
               print("HTTP status:", error.code)
-
-              response_body = error.read().decode("utf-8", errors="replace")
+              response_body = error.read().decode(
+                  "utf-8",
+                  errors="replace"
+              )
               print("Server response:", response_body[:2000])
-
-              if error.code == 403 and "1010" in response_body:
-                  print("Cloudflare blocked the request. This is not a missing-secret error.")
-                  print("The request is being rejected by the server's security layer.")
-
               sys.exit(1)
 
           except Exception as error:
