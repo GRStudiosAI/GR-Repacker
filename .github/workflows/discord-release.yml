@@ -1,3 +1,4 @@
+
 name: Discord Release Announcement
 
 on:
@@ -19,16 +20,21 @@ on:
 
       release_tag:
         description: Version number (example v2.2.0)
-        required: true
+        required: false
         type: string
 
       release_url:
-        description: Release or download URL
-        required: true
+        description: Main release or download URL
+        required: false
+        type: string
+
+      whats_new:
+        description: What's New — enter each update on a separate line
+        required: false
         type: string
 
       release_notes:
-        description: Release notes (supports multiple lines)
+        description: Release Notes — enter paragraphs or bullet points on separate lines
         required: false
         type: string
 
@@ -50,17 +56,18 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
 
-          AUTO_PROJECT_NAME: ${{ github.event.repository.name }}
           AUTO_RELEASE_NAME: ${{ github.event.release.name }}
           AUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
           AUTO_RELEASE_URL: ${{ github.event.release.html_url }}
           AUTO_RELEASE_NOTES: ${{ github.event.release.body }}
           AUTO_RELEASE_DATE: ${{ github.event.release.published_at }}
+          AUTO_PROJECT_NAME: ${{ github.event.repository.name }}
 
           MANUAL_PROJECT_NAME: ${{ inputs.project_name }}
           MANUAL_RELEASE_NAME: ${{ inputs.release_name }}
           MANUAL_RELEASE_TAG: ${{ inputs.release_tag }}
           MANUAL_RELEASE_URL: ${{ inputs.release_url }}
+          MANUAL_WHATS_NEW: ${{ inputs.whats_new }}
           MANUAL_RELEASE_NOTES: ${{ inputs.release_notes }}
 
         run: |
@@ -71,7 +78,6 @@ jobs:
           import sys
           import urllib.request
           import urllib.error
-
           from datetime import datetime, timezone
           from zoneinfo import ZoneInfo
           from urllib.parse import urlsplit
@@ -79,327 +85,259 @@ jobs:
           SERVER_NAME = "GR Studios AI LLC"
           CENTRAL_TIME = ZoneInfo("America/Chicago")
           PURPLE = 0x8B5CF6
-
-          # --------------------------------------------------
-          # URL VALIDATION
-          # --------------------------------------------------
-
-          def valid_https_url(value):
-              if not value:
-                  return False
-
-              try:
-                  parsed = urlsplit(value.strip())
-
-                  return (
-                      parsed.scheme == "https"
-                      and bool(parsed.hostname)
-                  )
-
-              except ValueError:
-                  return False
-
-          # --------------------------------------------------
-          # SELECT AUTOMATIC OR MANUAL RELEASE INFORMATION
-          # --------------------------------------------------
-
-          event = os.environ.get("EVENT_NAME", "")
-          repository = os.environ.get(
-              "REPOSITORY",
-              "GRStudiosAI/GR-Repacker"
-          )
-
-          if event == "workflow_dispatch":
-
-              project_name = os.environ.get(
-                  "MANUAL_PROJECT_NAME", ""
-              ).strip()
-
-              release_name = os.environ.get(
-                  "MANUAL_RELEASE_NAME", ""
-              ).strip()
-
-              release_tag = os.environ.get(
-                  "MANUAL_RELEASE_TAG", ""
-              ).strip()
-
-              release_url = os.environ.get(
-                  "MANUAL_RELEASE_URL", ""
-              ).strip()
-
-              release_notes = os.environ.get(
-                  "MANUAL_RELEASE_NOTES", ""
-              )
-
-              published_at = datetime.now(timezone.utc)
-
-          elif event == "release":
-
-              project_name = os.environ.get(
-                  "AUTO_PROJECT_NAME", ""
-              ).strip()
-
-              release_name = os.environ.get(
-                  "AUTO_RELEASE_NAME", ""
-              ).strip()
-
-              release_tag = os.environ.get(
-                  "AUTO_RELEASE_TAG", ""
-              ).strip()
-
-              release_url = os.environ.get(
-                  "AUTO_RELEASE_URL", ""
-              ).strip()
-
-              release_notes = os.environ.get(
-                  "AUTO_RELEASE_NOTES", ""
-              )
-
-              raw_date = os.environ.get(
-                  "AUTO_RELEASE_DATE", ""
-              ).strip()
-
-              if raw_date:
-                  published_at = datetime.fromisoformat(
-                      raw_date.replace("Z", "+00:00")
-                  )
-              else:
-                  published_at = datetime.now(timezone.utc)
-
-          else:
-              print("ERROR: Unsupported workflow event.")
-              sys.exit(1)
-
-          project_name = project_name or repository.split("/")[-1]
-          release_name = release_name or release_tag or "New Release"
-
-          webhook = os.environ.get(
-              "DISCORD_WEBHOOK", ""
-          ).strip()
-
-          server_logo = os.environ.get(
-              "SERVER_LOGO_URL", ""
-          ).strip()
-
-          if not webhook:
-              print("ERROR: DISCORD_RELEASE_WEBHOOK secret is missing.")
-              sys.exit(1)
-
-          # --------------------------------------------------
-          # VALIDATE DISCORD WEBHOOK
-          # --------------------------------------------------
-
-          webhook_parts = urlsplit(webhook)
-
-          if (
-              not valid_https_url(webhook)
-              or webhook_parts.hostname not in (
-                  "discord.com",
-                  "discordapp.com"
-              )
-              or not webhook_parts.path.startswith("/api/webhooks/")
-          ):
-              print("ERROR: Invalid Discord webhook URL.")
-              sys.exit(1)
-
-          if not release_tag:
-              print("ERROR: Release version is missing.")
-              sys.exit(1)
-
-          if not release_url or not valid_https_url(release_url):
-              print("ERROR: A valid release URL is required.")
-              sys.exit(1)
-
-          # --------------------------------------------------
-          # CLEAN AND PRESERVE RELEASE NOTES
-          # --------------------------------------------------
+          MAX_EMBEDS = 10
 
           def clean_text(value):
               value = value or ""
-
-              value = value.replace("\r\n", "\n")
-              value = value.replace("\r", "\n")
-
-              # Remove code fences but preserve their contents.
-              value = re.sub(
-                  r"```[^\n]*\n?",
-                  "",
-                  value
-              )
-
-              value = value.replace("```", "")
-
-              # Remove Markdown heading markers.
-              value = re.sub(
-                  r"(?m)^\s{0,3}#{1,6}\s*",
-                  "",
-                  value
-              )
-
-              # Remove Markdown emphasis.
-              value = re.sub(
-                  r"\*\*(.*?)\*\*",
-                  r"\1",
-                  value
-              )
-
-              value = re.sub(
-                  r"__(.*?)__",
-                  r"\1",
-                  value
-              )
-
-              value = re.sub(
-                  r"(?<!\*)\*([^*\n]+)\*(?!\*)",
-                  r"\1",
-                  value
-              )
-
-              # Remove inline code formatting.
-              value = re.sub(
-                  r"`([^`]+)`",
-                  r"\1",
-                  value
-              )
-
-              # Convert Markdown bullets to Discord bullets.
-              value = re.sub(
-                  r"(?m)^\s*[-*+]\s+",
-                  "• ",
-                  value
-              )
-
-              # Normalize numbered lists.
-              value = re.sub(
-                  r"(?m)^\s*\d+\.\s+",
-                  "• ",
-                  value
-              )
-
-              # Preserve paragraph spacing.
-              value = re.sub(
-                  r"\n[ \t]*\n(?:[ \t]*\n)+",
-                  "\n\n",
-                  value
-              )
-
+              value = re.sub(r'^\s{0,3}#{1,6}\s*', '', value, flags=re.MULTILINE)
+              value = re.sub(r'\*\*(.*?)\*\*', r'\1', value)
+              value = re.sub(r'__(.*?)__', r'\1', value)
+              value = re.sub(r'(?<!\*)\*([^*\n]+)\*(?!\*)', r'\1', value)
+              value = re.sub(r'(?<!_)_([^_\n]+)_(?!_)', r'\1', value)
+              value = re.sub(r'`([^`]+)`', r'\1', value)
+              value = re.sub(r'~~(.*?)~~', r'\1', value)
               return value.strip()
 
-          notes = clean_text(release_notes)
+          def valid_url(value):
+              if not value:
+                  return False
+              try:
+                  parsed = urlsplit(value.strip())
+                  return parsed.scheme in ("https", "http") and bool(parsed.netloc)
+              except Exception:
+                  return False
 
-          if not notes:
-              notes = "New release available."
+          def extract_section(value):
+              """
+              Preserves separate paragraphs and bullet points.
+              Markdown links are converted to readable labels and
+              their URLs are collected for the download card.
+              """
+              value = value or ""
+              links = []
 
-          # --------------------------------------------------
-          # EXTRACT ACTUAL WHAT'S NEW BULLET POINTS
-          # --------------------------------------------------
+              def replace_markdown_link(match):
+                  label = clean_text(match.group(1))
+                  url = match.group(2).strip()
+                  if valid_url(url):
+                      links.append((label or "Download", url))
+                  return label or "Download"
 
-          def get_whats_new(notes):
-              lines = notes.split("\n")
-              bullets = []
+              value = re.sub(
+                  r'\[([^\]]+)\]\((https?://[^)\s]+)\)',
+                  replace_markdown_link,
+                  value
+              )
+
+              def replace_plain_url(match):
+                  url = match.group(0).rstrip(".,;:!?)")
+                  if valid_url(url):
+                      links.append(("Download", url))
+                  return ""
+
+              value = re.sub(r'https?://[^\s<>]+', replace_plain_url, value)
+
+              value = clean_text(value)
+              lines = []
+
+              for raw_line in value.splitlines():
+                  line = raw_line.strip()
+
+                  if not line:
+                      continue
+
+                  line = re.sub(r'^\s*[-*+]\s+', '• ', line)
+                  line = re.sub(r'^\s*\d+[.)]\s+', '• ', line)
+
+                  if line:
+                      lines.append(line)
+
+              return lines, links
+
+          def split_into_cards(lines, max_chars=2800, max_lines=5):
+              cards = []
+              current = []
+              current_length = 0
 
               for line in lines:
-                  line = line.strip()
+                  if len(line) > max_chars:
+                      line = line[:max_chars - 3] + "..."
 
-                  if line.startswith("• "):
-                      if line not in bullets:
-                          bullets.append(line)
+                  extra = len(line) + 1
 
-              if bullets:
-                  return "\n".join(bullets)
+                  if current and (
+                      current_length + extra > max_chars
+                      or len(current) >= max_lines
+                  ):
+                      cards.append(current)
+                      current = []
+                      current_length = 0
 
-              return (
-                  "See the release notes below "
-                  "for the changes included."
-              )
+                  current.append(line)
+                  current_length += extra
 
-          whats_new = get_whats_new(notes)
+              if current:
+                  cards.append(current)
 
-          # --------------------------------------------------
-          # FORMAT RELEASE DATE AND TIME
-          # --------------------------------------------------
+              return cards
 
-          local_date = published_at.astimezone(CENTRAL_TIME)
-
-          formatted_date = local_date.strftime(
-              "%B %d, %Y"
-          )
-
-          formatted_time = local_date.strftime(
-              "%I:%M %p %Z"
-          ).lstrip("0")
-
-          # --------------------------------------------------
-          # BUILD DISCORD EMBED DESCRIPTION
-          # --------------------------------------------------
-
-          description = (
-              "We're excited to announce a new release!\n"
-              "\n"
-              f"**Project:** {project_name}\n"
-              f"**Release:** {release_name}\n"
-              f"**Version:** {release_tag}\n"
-              f"**Release URL:** [Download / View Release]({release_url})\n"
-              "\n"
-              "\n"
-              "**What's New**\n"
-              "\n"
-              f"{whats_new}\n"
-              "\n"
-              "\n"
-              "**Release Notes**\n"
-              "\n"
-              f"{notes}\n"
-              "\n"
-              "\n"
-              "Thank you for supporting GR Studios AI LLC "
-              "and our software projects!\n"
-              "\n"
-              "Where Imagination Meets Intelligence."
-          )
-
-          if len(description) > 4096:
-              print(
-                  "ERROR: Discord embed description exceeds "
-                  "the 4096-character limit."
-              )
-              sys.exit(1)
-
-          # --------------------------------------------------
-          # BUILD EMBED
-          # --------------------------------------------------
-
-          embed = {
-              "title": (
-                  "GR Studios AI LLC — "
-                  "Software Release Announcement"
-              ),
-              "description": description,
-              "color": PURPLE,
-              "footer": {
-                  "text": (
-                      f"{SERVER_NAME} • "
-                      f"{formatted_date} • "
-                      f"{formatted_time}"
-                  )
-              },
-              "timestamp": published_at.astimezone(
-                  timezone.utc
-              ).isoformat()
-          }
-
-          # Server logo on the right side of the embed.
-          if valid_https_url(server_logo):
-
-              embed["thumbnail"] = {
-                  "url": server_logo
+          def make_embed(title, description, logo_url, footer_text, timestamp):
+              embed = {
+                  "title": title[:256],
+                  "description": description[:4096],
+                  "color": PURPLE,
+                  "footer": {
+                      "text": footer_text
+                  },
+                  "timestamp": timestamp
               }
 
-              embed["footer"]["icon_url"] = server_logo
+              if valid_url(logo_url):
+                  embed["thumbnail"] = {"url": logo_url}
+                  embed["footer"]["icon_url"] = logo_url
 
-          # --------------------------------------------------
-          # BUILD WEBHOOK PAYLOAD
-          # --------------------------------------------------
+              return embed
+
+          event = os.environ.get("EVENT_NAME", "")
+          repository = os.environ.get("REPOSITORY", "GRStudiosAI/GR-Repacker")
+          server_url = os.environ.get("SERVER_URL", "https://github.com")
+          webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
+          logo_url = os.environ.get("SERVER_LOGO_URL", "").strip()
+
+          if not webhook or not valid_url(webhook):
+              print("ERROR: DISCORD_RELEASE_WEBHOOK is missing or invalid.")
+              sys.exit(1)
+
+          webhook_host = urlsplit(webhook).hostname or ""
+          if webhook_host not in ("discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"):
+              print("ERROR: The configured webhook is not a Discord webhook URL.")
+              sys.exit(1)
+
+          if event == "workflow_dispatch":
+              project_name = os.environ.get("MANUAL_PROJECT_NAME", "").strip() or "GR Repaker"
+              release_name = os.environ.get("MANUAL_RELEASE_NAME", "").strip() or "Software Release Announcement"
+              release_tag = os.environ.get("MANUAL_RELEASE_TAG", "").strip() or "Latest"
+              release_url = os.environ.get("MANUAL_RELEASE_URL", "").strip()
+              whats_new_raw = os.environ.get("MANUAL_WHATS_NEW", "")
+              release_notes_raw = os.environ.get("MANUAL_RELEASE_NOTES", "")
+              published_at = datetime.now(timezone.utc)
+          else:
+              project_name = os.environ.get("AUTO_PROJECT_NAME", "").strip() or "GR Repaker"
+              release_name = os.environ.get("AUTO_RELEASE_NAME", "").strip() or "Software Release Announcement"
+              release_tag = os.environ.get("AUTO_RELEASE_TAG", "").strip() or "Latest"
+              release_url = os.environ.get("AUTO_RELEASE_URL", "").strip()
+              whats_new_raw = ""
+              release_notes_raw = os.environ.get("AUTO_RELEASE_NOTES", "")
+
+              raw_date = os.environ.get("AUTO_RELEASE_DATE", "").strip()
+              if raw_date:
+                  published_at = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+              else:
+                  published_at = datetime.now(timezone.utc)
+
+          if not valid_url(release_url):
+              release_url = f"{server_url}/{repository}/releases/tag/{release_tag}" if release_tag != "Latest" else f"{server_url}/{repository}/releases"
+
+          if event != "workflow_dispatch":
+              # Automatic GitHub release notes are treated as release notes.
+              # Their actual bullet points are used for What's New as well.
+              whats_new_raw = release_notes_raw
+
+          whats_new_lines, whats_new_links = extract_section(whats_new_raw)
+          release_note_lines, release_note_links = extract_section(release_notes_raw)
+
+          if not whats_new_lines:
+              whats_new_lines = ["No What's New details were supplied for this release."]
+
+          if not release_note_lines:
+              release_note_lines = ["No additional release notes were supplied."]
+
+          central_date = published_at.astimezone(CENTRAL_TIME)
+          formatted_date = central_date.strftime("%B %d, %Y")
+          formatted_time = central_date.strftime("%I:%M %p").lstrip("0") + " CT"
+          timestamp = published_at.astimezone(timezone.utc).isoformat()
+
+          footer_text = f"{SERVER_NAME} • {formatted_date} • {formatted_time}"
+
+          embeds = []
+
+          # Main announcement card.
+          main_description = (
+              f"We're excited to announce a new release!\n\n"
+              f"**Project:** {project_name}\n"
+              f"**Version:** {release_tag}\n"
+              f"**Release Date:** {formatted_date}"
+          )
+
+          embeds.append(
+              make_embed(
+                  release_name,
+                  main_description,
+                  logo_url,
+                  footer_text,
+                  timestamp
+              )
+          )
+
+          # What's New: multiple separate cards when there are enough entries.
+          for index, card_lines in enumerate(split_into_cards(whats_new_lines), start=1):
+              title = "What's New" if index == 1 else f"What's New • Continued {index}"
+              embeds.append(
+                  make_embed(
+                      title,
+                      "\n".join(card_lines),
+                      logo_url,
+                      footer_text,
+                      timestamp
+                  )
+              )
+
+          # Release Notes: separate cards, preserving paragraphs and bullet points.
+          for index, card_lines in enumerate(split_into_cards(release_note_lines), start=1):
+              title = "Release Notes" if index == 1 else f"Release Notes • Continued {index}"
+              embeds.append(
+                  make_embed(
+                      title,
+                      "\n".join(card_lines),
+                      logo_url,
+                      footer_text,
+                      timestamp
+                  )
+              )
+
+          # Collect the real release/download links.
+          download_links = []
+
+          if valid_url(release_url):
+              download_links.append(("GitHub Release", release_url))
+
+          for label, url in whats_new_links + release_note_links:
+              if valid_url(url) and all(existing_url != url for _, existing_url in download_links):
+                  download_links.append((label, url))
+
+          if download_links:
+              download_lines = []
+              for label, url in download_links:
+                  safe_label = label.replace("[", "").replace("]", "")
+                  download_lines.append(f"[{safe_label}]({url})")
+
+              embeds.append(
+                  make_embed(
+                      "Download / Release",
+                      "\n".join(download_lines),
+                      logo_url,
+                      footer_text,
+                      timestamp
+                  )
+              )
+
+          # Discord allows at most 10 embeds per webhook message.
+          if len(embeds) > MAX_EMBEDS:
+              print(
+                  f"NOTICE: The announcement required {len(embeds)} embeds. "
+                  f"Limiting it to Discord's {MAX_EMBEDS}-embed maximum."
+              )
+              embeds = embeds[:MAX_EMBEDS]
 
           payload = {
               "username": "GR Studios AI Releases",
@@ -407,76 +345,32 @@ jobs:
               "allowed_mentions": {
                   "parse": ["everyone"]
               },
-              "embeds": [embed]
+              "embeds": embeds
           }
 
-          if valid_https_url(server_logo):
-              payload["avatar_url"] = server_logo
-
-          # --------------------------------------------------
-          # SEND DISCORD ANNOUNCEMENT
-          # --------------------------------------------------
+          if valid_url(logo_url):
+              payload["avatar_url"] = logo_url
 
           request = urllib.request.Request(
               webhook,
-              data=json.dumps(payload).encode("utf-8"),
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
               headers={
                   "Content-Type": "application/json",
-                  "Accept": "application/json",
-                  "User-Agent": (
-                      "DiscordBot "
-                      "(https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
-                  )
+                  "User-Agent": "DiscordBot (https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
               },
               method="POST"
           )
 
           try:
-
-              with urllib.request.urlopen(
-                  request,
-                  timeout=30
-              ) as response:
-
-                  print(
-                      "Discord announcement sent successfully."
-                  )
-
-                  print("HTTP status:", response.status)
-                  print("Event:", event)
-                  print("Repository:", repository)
-                  print("Project:", project_name)
-                  print("Release:", release_name)
-                  print("Version:", release_tag)
-                  print("Release URL:", release_url)
-                  print("Release date:", formatted_date)
-                  print("Release time:", formatted_time)
-                  print("Embed color: Purple")
-                  print("What's New: Extracted from release notes")
-                  print("Release notes: Spacing preserved")
-                  print("Server logo:", "Configured" if valid_https_url(server_logo) else "Not configured")
-                  print("@everyone notification included.")
-
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  print(f"Discord announcement sent successfully: HTTP {response.status}")
+                  print(f"Embeds sent: {len(embeds)}")
           except urllib.error.HTTPError as error:
-
-              print("Discord webhook failed.")
-              print("HTTP status:", error.code)
-
-              response_body = error.read().decode(
-                  "utf-8",
-                  errors="replace"
-              )
-
-              print("Server response:", response_body[:2000])
+              body = error.read().decode("utf-8", errors="replace")
+              print(f"Discord webhook failed: HTTP {error.code}")
+              print(body)
               sys.exit(1)
-
           except Exception as error:
-
-              print(
-                  "Discord announcement failed:",
-                  str(error)
-              )
-
+              print(f"Discord webhook failed: {error}")
               sys.exit(1)
-
           PY
