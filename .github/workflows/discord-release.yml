@@ -181,4 +181,302 @@ jobs:
               "SERVER_LOGO_URL", ""
           ).strip()
 
-          if
+          if not webhook:
+              print("ERROR: DISCORD_RELEASE_WEBHOOK secret is missing.")
+              sys.exit(1)
+
+          # --------------------------------------------------
+          # VALIDATE DISCORD WEBHOOK
+          # --------------------------------------------------
+
+          webhook_parts = urlsplit(webhook)
+
+          if (
+              not valid_https_url(webhook)
+              or webhook_parts.hostname not in (
+                  "discord.com",
+                  "discordapp.com"
+              )
+              or not webhook_parts.path.startswith("/api/webhooks/")
+          ):
+              print("ERROR: Invalid Discord webhook URL.")
+              sys.exit(1)
+
+          if not release_tag:
+              print("ERROR: Release version is missing.")
+              sys.exit(1)
+
+          if not release_url or not valid_https_url(release_url):
+              print("ERROR: A valid release URL is required.")
+              sys.exit(1)
+
+          # --------------------------------------------------
+          # CLEAN AND PRESERVE RELEASE NOTES
+          # --------------------------------------------------
+
+          def clean_text(value):
+              value = value or ""
+
+              value = value.replace("\r\n", "\n")
+              value = value.replace("\r", "\n")
+
+              # Remove code fences but preserve their contents.
+              value = re.sub(
+                  r"```[^\n]*\n?",
+                  "",
+                  value
+              )
+
+              value = value.replace("```", "")
+
+              # Remove Markdown heading markers.
+              value = re.sub(
+                  r"(?m)^\s{0,3}#{1,6}\s*",
+                  "",
+                  value
+              )
+
+              # Remove Markdown emphasis.
+              value = re.sub(
+                  r"\*\*(.*?)\*\*",
+                  r"\1",
+                  value
+              )
+
+              value = re.sub(
+                  r"__(.*?)__",
+                  r"\1",
+                  value
+              )
+
+              value = re.sub(
+                  r"(?<!\*)\*([^*\n]+)\*(?!\*)",
+                  r"\1",
+                  value
+              )
+
+              # Remove inline code formatting.
+              value = re.sub(
+                  r"`([^`]+)`",
+                  r"\1",
+                  value
+              )
+
+              # Convert Markdown bullets to Discord bullets.
+              value = re.sub(
+                  r"(?m)^\s*[-*+]\s+",
+                  "• ",
+                  value
+              )
+
+              # Normalize numbered lists.
+              value = re.sub(
+                  r"(?m)^\s*\d+\.\s+",
+                  "• ",
+                  value
+              )
+
+              # Preserve paragraph spacing.
+              value = re.sub(
+                  r"\n[ \t]*\n(?:[ \t]*\n)+",
+                  "\n\n",
+                  value
+              )
+
+              return value.strip()
+
+          notes = clean_text(release_notes)
+
+          if not notes:
+              notes = "New release available."
+
+          # --------------------------------------------------
+          # EXTRACT ACTUAL WHAT'S NEW BULLET POINTS
+          # --------------------------------------------------
+
+          def get_whats_new(notes):
+              lines = notes.split("\n")
+              bullets = []
+
+              for line in lines:
+                  line = line.strip()
+
+                  if line.startswith("• "):
+                      if line not in bullets:
+                          bullets.append(line)
+
+              if bullets:
+                  return "\n".join(bullets)
+
+              return (
+                  "See the release notes below "
+                  "for the changes included."
+              )
+
+          whats_new = get_whats_new(notes)
+
+          # --------------------------------------------------
+          # FORMAT RELEASE DATE AND TIME
+          # --------------------------------------------------
+
+          local_date = published_at.astimezone(CENTRAL_TIME)
+
+          formatted_date = local_date.strftime(
+              "%B %d, %Y"
+          )
+
+          formatted_time = local_date.strftime(
+              "%I:%M %p %Z"
+          ).lstrip("0")
+
+          # --------------------------------------------------
+          # BUILD DISCORD EMBED DESCRIPTION
+          # --------------------------------------------------
+
+          description = (
+              "We're excited to announce a new release!\n"
+              "\n"
+              f"**Project:** {project_name}\n"
+              f"**Release:** {release_name}\n"
+              f"**Version:** {release_tag}\n"
+              f"**Release URL:** [Download / View Release]({release_url})\n"
+              "\n"
+              "\n"
+              "**What's New**\n"
+              "\n"
+              f"{whats_new}\n"
+              "\n"
+              "\n"
+              "**Release Notes**\n"
+              "\n"
+              f"{notes}\n"
+              "\n"
+              "\n"
+              "Thank you for supporting GR Studios AI LLC "
+              "and our software projects!\n"
+              "\n"
+              "Where Imagination Meets Intelligence."
+          )
+
+          if len(description) > 4096:
+              print(
+                  "ERROR: Discord embed description exceeds "
+                  "the 4096-character limit."
+              )
+              sys.exit(1)
+
+          # --------------------------------------------------
+          # BUILD EMBED
+          # --------------------------------------------------
+
+          embed = {
+              "title": (
+                  "GR Studios AI LLC — "
+                  "Software Release Announcement"
+              ),
+              "description": description,
+              "color": PURPLE,
+              "footer": {
+                  "text": (
+                      f"{SERVER_NAME} • "
+                      f"{formatted_date} • "
+                      f"{formatted_time}"
+                  )
+              },
+              "timestamp": published_at.astimezone(
+                  timezone.utc
+              ).isoformat()
+          }
+
+          # Server logo on the right side of the embed.
+          if valid_https_url(server_logo):
+
+              embed["thumbnail"] = {
+                  "url": server_logo
+              }
+
+              embed["footer"]["icon_url"] = server_logo
+
+          # --------------------------------------------------
+          # BUILD WEBHOOK PAYLOAD
+          # --------------------------------------------------
+
+          payload = {
+              "username": "GR Studios AI Releases",
+              "content": "@everyone",
+              "allowed_mentions": {
+                  "parse": ["everyone"]
+              },
+              "embeds": [embed]
+          }
+
+          if valid_https_url(server_logo):
+              payload["avatar_url"] = server_logo
+
+          # --------------------------------------------------
+          # SEND DISCORD ANNOUNCEMENT
+          # --------------------------------------------------
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": (
+                      "DiscordBot "
+                      "(https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
+                  )
+              },
+              method="POST"
+          )
+
+          try:
+
+              with urllib.request.urlopen(
+                  request,
+                  timeout=30
+              ) as response:
+
+                  print(
+                      "Discord announcement sent successfully."
+                  )
+
+                  print("HTTP status:", response.status)
+                  print("Event:", event)
+                  print("Repository:", repository)
+                  print("Project:", project_name)
+                  print("Release:", release_name)
+                  print("Version:", release_tag)
+                  print("Release URL:", release_url)
+                  print("Release date:", formatted_date)
+                  print("Release time:", formatted_time)
+                  print("Embed color: Purple")
+                  print("What's New: Extracted from release notes")
+                  print("Release notes: Spacing preserved")
+                  print("Server logo:", "Configured" if valid_https_url(server_logo) else "Not configured")
+                  print("@everyone notification included.")
+
+          except urllib.error.HTTPError as error:
+
+              print("Discord webhook failed.")
+              print("HTTP status:", error.code)
+
+              response_body = error.read().decode(
+                  "utf-8",
+                  errors="replace"
+              )
+
+              print("Server response:", response_body[:2000])
+              sys.exit(1)
+
+          except Exception as error:
+
+              print(
+                  "Discord announcement failed:",
+                  str(error)
+              )
+
+              sys.exit(1)
+
+          PY
