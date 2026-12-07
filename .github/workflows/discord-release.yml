@@ -6,28 +6,6 @@ on:
     types: [published]
 
   workflow_dispatch:
-    inputs:
-      project_name:
-        description: Project name
-        required: false
-        type: string
-        default: GR Repaker
-      release_name:
-        description: Release announcement title
-        required: true
-        type: string
-      release_tag:
-        description: Version number (example v2.2.0)
-        required: false
-        type: string
-      release_url:
-        description: Release or download URL
-        required: false
-        type: string
-      release_notes:
-        description: Release notes or announcement message
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -41,207 +19,85 @@ jobs:
       - name: Send Discord announcement
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
-
-          # Configure these under Settings > Secrets and variables > Actions > Variables.
           SERVER_LOGO_URL: ${{ vars.DISCORD_SERVER_LOGO_URL }}
-          RELEASE_IMAGE_URL: ${{ vars.DISCORD_RELEASE_IMAGE_URL }}
-
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          SERVER_URL: ${{ github.server_url }}
-
-          AUTO_RELEASE_NAME: ${{ github.event.release.name }}
-          AUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
-          AUTO_RELEASE_URL: ${{ github.event.release.html_url }}
-          AUTO_RELEASE_NOTES: ${{ github.event.release.body }}
-          AUTO_RELEASE_DATE: ${{ github.event.release.published_at }}
-          AUTO_PROJECT_NAME: ${{ github.event.repository.name }}
-
-          MANUAL_RELEASE_NAME: ${{ inputs.release_name }}
-          MANUAL_RELEASE_TAG: ${{ inputs.release_tag }}
-          MANUAL_RELEASE_URL: ${{ inputs.release_url }}
-          MANUAL_RELEASE_NOTES: ${{ inputs.release_notes }}
-          MANUAL_PROJECT_NAME: ${{ inputs.project_name }}
 
         run: |
           python - <<'PY'
           import json
           import os
-          import re
           import sys
           import urllib.request
           import urllib.error
-          from datetime import datetime, timezone
-          from zoneinfo import ZoneInfo
           from urllib.parse import urlsplit
 
           SERVER_NAME = "GR Studios AI LLC"
-          CENTRAL_TIME = ZoneInfo("America/Chicago")
           PURPLE = 0x8B5CF6
 
-          event = os.environ.get("EVENT_NAME", "")
-          repository = os.environ.get("REPOSITORY", "GRStudiosAI/GR-Repacker")
-          server_url = os.environ.get("SERVER_URL", "https://github.com")
-
-          server_logo = os.environ.get("SERVER_LOGO_URL", "").strip()
-          release_image = os.environ.get("RELEASE_IMAGE_URL", "").strip()
-
-          # Select automatic or manual release information.
-          if event == "workflow_dispatch":
-              project_name = os.environ.get("MANUAL_PROJECT_NAME") or "GR Repaker"
-              release_name = os.environ.get("MANUAL_RELEASE_NAME") or "New Release"
-              release_tag = os.environ.get("MANUAL_RELEASE_TAG") or "Latest"
-              release_url = os.environ.get("MANUAL_RELEASE_URL") or ""
-              release_notes = os.environ.get("MANUAL_RELEASE_NOTES") or "A new release is available."
-
-              published_at = datetime.now(timezone.utc)
-
-          else:
-              project_name = os.environ.get("AUTO_PROJECT_NAME") or "GR Repaker"
-              release_name = os.environ.get("AUTO_RELEASE_NAME") or ""
-              release_tag = os.environ.get("AUTO_RELEASE_TAG") or "Latest"
-              release_url = os.environ.get("AUTO_RELEASE_URL") or ""
-              release_notes = os.environ.get("AUTO_RELEASE_NOTES") or "A new release is available."
-
-              raw_date = os.environ.get("AUTO_RELEASE_DATE")
-
-              if raw_date:
-                  published_at = datetime.fromisoformat(
-                      raw_date.replace("Z", "+00:00")
-                  )
-              else:
-                  published_at = datetime.now(timezone.utc)
-
           webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
+          server_logo = os.environ.get("SERVER_LOGO_URL", "").strip()
+
+          def valid_https_url(value):
+              try:
+                  parsed = urlsplit(value)
+                  return parsed.scheme == "https" and bool(parsed.hostname)
+              except ValueError:
+                  return False
 
           if not webhook:
               print("ERROR: DISCORD_RELEASE_WEBHOOK secret is missing.")
               sys.exit(1)
 
-          def validate_url(value, allowed_hosts=None):
-              if not value:
-                  return False
+          parsed_webhook = urlsplit(webhook)
 
-              try:
-                  parsed = urlsplit(value)
-                  return (
-                      parsed.scheme == "https"
-                      and bool(parsed.netloc)
-                      and (allowed_hosts is None or parsed.hostname in allowed_hosts)
-                  )
-              except ValueError:
-                  return False
-
-          if not validate_url(
-              webhook,
-              {"discord.com", "discordapp.com"}
-          ) or not urlsplit(webhook).path.startswith("/api/webhooks/"):
+          if (
+              not valid_https_url(webhook)
+              or parsed_webhook.hostname not in ("discord.com", "discordapp.com")
+              or not parsed_webhook.path.startswith("/api/webhooks/")
+          ):
               print("ERROR: Invalid Discord webhook URL.")
               sys.exit(1)
 
-          # Generate a GitHub release link if none was supplied.
-          if not release_url:
-              if release_tag != "Latest":
-                  release_url = (
-                      f"{server_url}/{repository}/releases/tag/{release_tag}"
-                  )
-              else:
-                  release_url = f"{server_url}/{repository}/releases"
-
-          if not validate_url(release_url):
-              print("ERROR: Invalid release URL.")
-              sys.exit(1)
-
-          # Clean Markdown so the message remains compact and unbolded.
-          notes = release_notes.strip()
-
-          notes = re.sub(r"```.*?```", "", notes, flags=re.DOTALL)
-          notes = re.sub(r"`([^`]*)`", r"\1", notes)
-          notes = re.sub(r"(\*\*|__)(.*?)\1", r"\2", notes, flags=re.DOTALL)
-          notes = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", notes)
-          notes = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", notes)
-          notes = re.sub(r"(?m)^\s*[-*+]\s+", "• ", notes)
-          notes = re.sub(r"(?m)^\s*\d+\.\s+", "• ", notes)
-
-          # Collect all download/release URLs from the notes.
-          found_urls = re.findall(
-              r"https://[^\s<>\]\)\"']+",
-              notes
+          # Each section is separated by two newline characters.
+          # The extra spacing is intentional for Discord embed rendering.
+          description = (
+              "We're excited to announce a new release!\n"
+              "\n"
+              "\n"
+              "**What's New**\n"
+              "\n"
+              "• New improvements and updates.\n"
+              "• Bug fixes and stability improvements.\n"
+              "• Performance enhancements.\n"
+              "• Additional changes included in this release.\n"
+              "\n"
+              "\n"
+              "**Release Notes**\n"
+              "\n"
+              "Check out the latest release details and changes "
+              "to see what's new.\n"
+              "\n"
+              "\n"
+              "Thank you for supporting GR Studios AI LLC "
+              "and our software projects!\n"
+              "\n"
+              "Where Imagination Meets Intelligence."
           )
 
-          # Remove URLs from the message so they appear in the download section.
-          notes = re.sub(
-              r"https://[^\s<>\]\)\"']+",
-              "",
-              notes
-          )
-
-          notes = re.sub(r"\n{3,}", "\n\n", notes).strip()
-          notes = notes or "A new release is available."
-
-          # Remove duplicate links and include the primary release URL.
-          download_urls = []
-
-          for url in [release_url] + found_urls:
-              url = url.rstrip(".,;!?")
-
-              if validate_url(url) and url not in download_urls:
-                  download_urls.append(url)
-
-          # Keep the message compact.
-          notes = notes[:900]
-
-          # Format publication date and time in Minnesota Central Time.
-          local_date = published_at.astimezone(CENTRAL_TIME)
-
-          formatted_date = local_date.strftime("%B %d, %Y")
-          formatted_time = local_date.strftime("%I:%M %p %Z").lstrip("0")
-
-          # Build compact clickable download links beneath the message.
-          download_labels = []
-
-          for index, url in enumerate(download_urls[:8]):
-              if url == release_url:
-                  label = "GitHub Release"
-              else:
-                  label = f"Download {index}"
-
-              download_labels.append(f"[{label}]({url})")
-
-          downloads_section = "  •  ".join(download_labels)
-
-          # Build the embed description.
-          description = notes
-
-          if downloads_section:
-              description += "\n\n" + downloads_section
-
-          # Server logo is the right-side thumbnail.
           embed = {
-              "title": f"{project_name} • {release_tag}"[:256],
-              "description": description[:4096],
+              "title": "GR Studios AI LLC — Software Release Announcement",
+              "description": description,
               "color": PURPLE,
               "footer": {
-                  "text": (
-                      f"{SERVER_NAME} • "
-                      f"{formatted_date} • {formatted_time}"
-                  )
-              },
-              "timestamp": published_at.astimezone(timezone.utc).isoformat()
+                  "text": SERVER_NAME
+              }
           }
 
-          if validate_url(server_logo):
+          if valid_https_url(server_logo):
               embed["thumbnail"] = {
                   "url": server_logo
               }
               embed["footer"]["icon_url"] = server_logo
 
-          if validate_url(release_image):
-              embed["image"] = {
-                  "url": release_image
-              }
-
-          # The webhook avatar uses the server logo too.
           payload = {
               "username": "GR Studios AI Releases",
               "content": "@everyone",
@@ -251,7 +107,7 @@ jobs:
               "embeds": [embed]
           }
 
-          if validate_url(server_logo):
+          if valid_https_url(server_logo):
               payload["avatar_url"] = server_logo
 
           request = urllib.request.Request(
@@ -270,28 +126,16 @@ jobs:
 
           try:
               with urllib.request.urlopen(request, timeout=30) as response:
-                  print("Discord release announcement sent successfully.")
+                  print("Discord announcement sent successfully.")
                   print("HTTP status:", response.status)
-                  print("Project:", project_name)
-                  print("Repository:", repository)
                   print("Embed color: Purple")
-                  print("Compact message enabled.")
-                  print("Download links:", len(download_urls))
-                  print("Server logo:", "Configured" if validate_url(server_logo) else "Not configured")
-                  print("@everyone notification included.")
-                  print("Release date:", formatted_date)
-                  print("Release time:", formatted_time)
+                  print("Section spacing: Enabled")
+                  print("Server logo:", "Configured" if valid_https_url(server_logo) else "Not configured")
 
           except urllib.error.HTTPError as error:
               print("Discord webhook failed.")
               print("HTTP status:", error.code)
-
-              response_body = error.read().decode(
-                  "utf-8",
-                  errors="replace"
-              )
-
-              print("Server response:", response_body[:2000])
+              print(error.read().decode("utf-8", errors="replace")[:2000])
               sys.exit(1)
 
           except Exception as error:
