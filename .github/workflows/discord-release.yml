@@ -1,0 +1,66 @@
+
+name: Discord Release Announcement
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    name: Announce Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send Discord announcement
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_NOTES: ${{ github.event.release.body }}
+          PROJECT_NAME: ${{ github.event.repository.name }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          payload = {
+              "username": "GR Studios AI Releases",
+              "embeds": [{
+                  "title": os.environ["RELEASE_NAME"] or os.environ["RELEASE_TAG"],
+                  "url": os.environ["RELEASE_URL"],
+                  "description": (
+                      (os.environ.get("RELEASE_NOTES") or "A new release is available.")[:4000]
+                  ),
+                  "fields": [
+                      {
+                          "name": "Project",
+                          "value": os.environ["PROJECT_NAME"],
+                          "inline": True
+                      },
+                      {
+                          "name": "Version",
+                          "value": os.environ["RELEASE_TAG"],
+                          "inline": True
+                      }
+                  ],
+                  "footer": {
+                      "text": "GR Studios AI LLC"
+                  }
+              }]
+          }
+
+          request = urllib.request.Request(
+              os.environ["DISCORD_WEBHOOK"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request, timeout=20) as response:
+              print("Discord announcement sent:", response.status)
+          PY
