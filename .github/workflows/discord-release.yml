@@ -63,8 +63,9 @@ jobs:
           import sys
           import urllib.request
           import urllib.error
+          from urllib.parse import urlsplit
 
-          event = os.environ["EVENT_NAME"]
+          event = os.environ.get("EVENT_NAME", "")
 
           if event == "workflow_dispatch":
               project_name = os.environ.get("MANUAL_PROJECT_NAME") or "GR Repaker"
@@ -79,14 +80,25 @@ jobs:
               release_url = os.environ.get("AUTO_RELEASE_URL") or ""
               release_notes = os.environ.get("AUTO_RELEASE_NOTES") or "A new release is available."
 
-          webhook = os.environ.get("DISCORD_WEBHOOK")
+          webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
 
           if not webhook:
               print("ERROR: DISCORD_RELEASE_WEBHOOK secret is missing.")
               sys.exit(1)
 
+          parsed = urlsplit(webhook)
+
+          if (
+              parsed.scheme != "https"
+              or parsed.hostname not in ("discord.com", "discordapp.com")
+              or not parsed.path.startswith("/api/webhooks/")
+          ):
+              print("ERROR: The configured secret does not look like a standard Discord webhook URL.")
+              print("Expected format: https://discord.com/api/webhooks/...")
+              sys.exit(1)
+
           embed = {
-              "title": release_name or release_tag,
+              "title": (release_name or release_tag)[:256],
               "description": release_notes[:4000],
               "fields": [
                   {
@@ -110,23 +122,41 @@ jobs:
 
           payload = {
               "username": "GR Studios AI Releases",
+              "allowed_mentions": {
+                  "parse": []
+              },
               "embeds": [embed]
           }
 
           request = urllib.request.Request(
               webhook,
               data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
+              headers={
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "DiscordBot (https://github.com/GRStudiosAI/GR-Repacker, 1.0)"
+              },
               method="POST"
           )
 
           try:
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  print("Discord announcement sent:", response.status)
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  print("Discord announcement sent successfully.")
+                  print("HTTP status:", response.status)
+
           except urllib.error.HTTPError as error:
-              print("Discord webhook failed:", error.code)
-              print(error.read().decode("utf-8", errors="replace"))
+              print("Discord webhook failed.")
+              print("HTTP status:", error.code)
+
+              response_body = error.read().decode("utf-8", errors="replace")
+              print("Server response:", response_body[:2000])
+
+              if error.code == 403 and "1010" in response_body:
+                  print("Cloudflare blocked the request. This is not a missing-secret error.")
+                  print("The request is being rejected by the server's security layer.")
+
               sys.exit(1)
+
           except Exception as error:
               print("Discord announcement failed:", str(error))
               sys.exit(1)
