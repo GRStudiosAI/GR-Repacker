@@ -1,0 +1,358 @@
+name: Package GR Repacker Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (example: 2.1)"
+        required: true
+        type: string
+
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # ============================================================
+      # REPOSITORY INTEGRITY SAFEGUARD
+      # This workflow must never package files containing unresolved
+      # merge-conflict markers or an unfinished Git operation.
+      # ============================================================
+
+      - name: Validate repository integrity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "Checking Git repository integrity..."
+
+          # Check for unresolved Git index conflicts.
+          $unmerged = git ls-files -u
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Unable to inspect the Git index."
+          }
+
+          if ($unmerged) {
+            throw "BLOCKED: Git contains unresolved merge conflicts."
+          }
+
+          # Check for unfinished Git operations.
+          $gitOperations = @(
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "rebase-merge",
+            "rebase-apply"
+          )
+
+          foreach ($operation in $gitOperations) {
+            $operationPath = git rev-parse --git-path $operation
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Unable to inspect Git operation state."
+            }
+
+            if (Test-Path -LiteralPath $operationPath) {
+              throw "BLOCKED: Git operation still in progress: $operation"
+            }
+          }
+
+          # Build conflict marker strings without putting literal
+          # markers into this workflow file.
+          $startMarker = '<' * 7
+          $endMarker = '>' * 7
+          $baseMarker = '|' * 7
+          $separatorMarker = '=' * 7
+
+          $findings = [System.Collections.Generic.List[string]]::new()
+
+          # Scan all project files, including extensionless files.
+          # Binary files are skipped.
+          $files = Get-ChildItem -LiteralPath . -File -Recurse -Force |
+            Where-Object {
+              $_.FullName -notmatch '[\\/]\.git[\\/]'
+            }
+
+          foreach ($file in $files) {
+            $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+
+            if ($bytes.Length -eq 0) {
+              continue
+            }
+
+            $encoding = [System.Text.Encoding]::UTF8
+            $offset = 0
+
+            # Detect Unicode BOMs.
+            if (
+              $bytes.Length -ge 3 -and
+              $bytes[0] -eq 239 -and
+              $bytes[1] -eq 187 -and
+              $bytes[2] -eq 191
+            ) {
+              $offset = 3
+            }
+            elseif (
+              $bytes.Length -ge 2 -and
+              $bytes[0] -eq 255 -and
+              $bytes[1] -eq 254
+            ) {
+              $encoding = [System.Text.Encoding]::Unicode
+              $offset = 2
+            }
+            elseif (
+              $bytes.Length -ge 2 -and
+              $bytes[0] -eq 254 -and
+              $bytes[1] -eq 255
+            ) {
+              $encoding = [System.Text.Encoding]::BigEndianUnicode
+              $offset = 2
+            }
+            else {
+              # Skip binary files containing null bytes.
+              $sampleLength = [Math]::Min(8192, $bytes.Length)
+              $isBinary = $false
+
+              for ($i = 0; $i -lt $sampleLength; $i++) {
+                if ($bytes[$i] -eq 0) {
+                  $isBinary = $true
+                  break
+                }
+              }
+
+              if ($isBinary) {
+                continue
+              }
+            }
+
+            $text = $encoding.GetString(
+              $bytes,
+              $offset,
+              $bytes.Length - $offset
+            )
+
+            $lines = $text -split "\r?\n"
+
+            for ($lineNumber = 0; $lineNumber -lt $lines.Count; $lineNumber++) {
+              $line = $lines[$lineNumber].TrimStart()
+
+              if (
+                $line.StartsWith($startMarker) -or
+                $line.StartsWith($endMarker) -or
+                $line.StartsWith($baseMarker)
+              ) {
+                $relativePath = [System.IO.Path]::GetRelativePath(
+                  (Get-Location).Path,
+                  $file.FullName
+                )
+
+                $findings.Add(
+                  "$relativePath : line $($lineNumber + 1)"
+                )
+              }
+            }
+          }
+
+          if ($findings.Count -gt 0) {
+            Write-Host ""
+            Write-Host "REPOSITORY INTEGRITY FAILURE" -ForegroundColor Red
+
+            foreach ($finding in $findings) {
+              Write-Host $finding -ForegroundColor Yellow
+            }
+
+            throw "Release blocked. Resolve all conflict markers before packaging."
+          }
+
+          Write-Host "SUCCESS: No conflict markers found." -ForegroundColor Green
+          Write-Host "SUCCESS: No unfinished Git operations found." -ForegroundColor Green
+          Write-Host "SUCCESS: Git index has no unresolved conflicts." -ForegroundColor Green
+
+      # ============================================================
+      # RELEASE VERSION VALIDATION
+      # ============================================================
+
+      - name: Set release version
+        id: release
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PUSH_TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $version = $env:INPUT_VERSION.Trim()
+
+            if ($version -notmatch '^v?[0-9]+(\.[0-9]+)*$') {
+              throw "Invalid version. Use a version such as 2.1 or v2.1."
+            }
+
+            if ($version -notmatch '^v') {
+              $version = "v$version"
+            }
+          }
+          else {
+            $version = $env:PUSH_TAG
+
+            if ($version -notmatch '^v[0-9]+(\.[0-9]+)*$') {
+              throw "Invalid release tag: $version"
+            }
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      # ============================================================
+      # PACKAGE SOURCE FILES
+      # Only runs after repository integrity checks pass.
+      # ============================================================
+
+      - name: Create ZIP archive
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $zip = "GR-Repacker-$env:VERSION.zip"
+
+          $files = Get-ChildItem -Path . -Force |
+            Where-Object {
+              $_.Name -ne ".git" -and
+              $_.Name -ne $zip -and
+              $_.Name -ne "release-notes.md"
+            }
+
+          if (!$files) {
+            throw "No repository files were found to package."
+          }
+
+          Compress-Archive `
+            -Path $files.FullName `
+            -DestinationPath $zip `
+            -Force
+
+          if (!(Test-Path -LiteralPath $zip)) {
+            throw "ZIP archive creation failed."
+          }
+
+          if ((Get-Item -LiteralPath $zip).Length -eq 0) {
+            throw "ZIP archive is empty."
+          }
+
+          Write-Host "Package created: $zip"
+
+      # ============================================================
+      # RELEASE NOTES
+      # ============================================================
+
+      - name: Create release notes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          @"
+          # GR Repacker — $env:VERSION
+
+          ## Official Software Release
+
+          GR Repacker is developed and maintained by GR Studios AI LLC.
+
+          This release provides the complete Repacker project in a single downloadable ZIP archive.
+
+          ## Package Highlights
+
+          - Complete repository package.
+          - Application source files and supporting resources.
+          - Organized project files.
+          - Version-specific ZIP distribution.
+
+          ## Installation
+
+          1. Download the ZIP archive from the Assets section.
+          2. Extract the archive to your preferred directory.
+          3. Follow the included project instructions to set up and run the application.
+
+          ## Release Information
+
+          - **Product:** GR Repacker
+          - **Version:** $env:VERSION
+          - **Release Type:** Official Software Release
+          - **Developer:** GR Studios AI LLC
+
+          ---
+
+          **GR Studios AI LLC**
+          *Where Imagination Meets Intelligence.*
+          "@ | Set-Content -Path release-notes.md -Encoding utf8
+
+      # ============================================================
+      # PUBLISH RELEASE
+      # ============================================================
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          ZIP_FILE: GR-Repacker-${{ steps.release.outputs.version }}.zip
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          gh release view $env:VERSION --repo $env:REPOSITORY *> $null
+
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release already exists. Updating release and ZIP asset."
+
+            gh release edit $env:VERSION `
+              --repo $env:REPOSITORY `
+              --title "GR Repacker $env:VERSION" `
+              --notes-file release-notes.md
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to update the existing GitHub release."
+            }
+
+            gh release upload $env:VERSION $env:ZIP_FILE `
+              --repo $env:REPOSITORY `
+              --clobber
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to upload the release ZIP."
+            }
+          }
+          else {
+            Write-Host "Creating new GitHub release."
+
+            gh release create $env:VERSION $env:ZIP_FILE `
+              --repo $env:REPOSITORY `
+              --title "GR Repacker $env:VERSION" `
+              --notes-file release-notes.md `
+              --target $env:COMMIT_SHA
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub release creation failed."
+            }
+          }
+
+          Write-Host "GR Repacker release published successfully."

@@ -1,0 +1,2 @@
+﻿# Exclude all executable files in Compiler and its subfolders
+*.exe

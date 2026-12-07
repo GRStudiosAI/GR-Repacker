@@ -1,0 +1,5 @@
+﻿# Exclude Changelog Builder assets
+Assets/
+
+# Exclude Inno Setup source files
+*.iss

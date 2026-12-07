@@ -1,0 +1,70 @@
+PROJECT INFORMATION
+***************************************************************************
+Project Name: GR Repacker
+Project Version: 2.1
+Project Category: Developer Tools
+Description: **GR Repacker — Developed by GR Studios AI LLC**
+
+GR Repacker is a versatile software repacking utility designed to help organize, package, and distribute software projects through a streamlined workflow.
+
+Built to support a variety of applications, games, utilities, and other software packages, GR Repacker brings repacking tools and release management together in one convenient environment.
+
+**Key Features**
+- Software repacking and package management.
+- Support for different software and application projects.
+- Integration with separately developed compression tools.
+- Release organization and version management.
+- Changelog generation and release documentation.
+- Customizable repacking workflows.
+- Organized output for packaged projects.
+
+**Developer:** GR Studios AI LLC
+
+**Product:** GR Repacker
+
+**Mission:** Making software packaging and distribution more organized, flexible, and accessible.
+
+ORIGINAL INFORMATION
+***************************************************************************
+Original Developer: GR Studios AI LLC
+Original Publisher: GR Studios AI LLC
+Original Version: 2.1
+
+COPYRIGHT INFORMATION
+***************************************************************************
+Changelog Copyright: GR Studios AI LLC ( c ) 2026
+
+PROJECT CHANGELOG
+***************************************************************************
+- Included:
+- GR Repacker installer and repacking system
+- GR Compressor integration
+- ISDone installation support
+- Custom installer interface and graphics
+- Game, software, and soundtrack icon collections
+- Game, movie, and software image collections
+- Custom installation music and sound effects
+- Game Launcher
+- Media Player
+- Goes In Repack utility
+- MD5 verification support
+- Visual C++ Redistributable installation files
+- GR Repack Changelog Builder
+- Additional web-tool shortcuts
+
+Fixed:
+- First-release fixes: Not documented in the supplied information.
+
+Updated:
+- First-release updates: Not documented in the supplied information.
+
+Removed:
+- First-release removals: Not documented in the supplied information.
+
+Additional:
+- Supports game and software repacking projects.
+- Includes installer customization resources.
+- Includes supporting tools and resources for repack creation.
+- Main installer source: Thebatgod.iss
+- Developed and maintained by GR Studios AI LLC.
+***************************************************************************
