@@ -5,6 +5,30 @@ on:
   release:
     types: [published]
 
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: Project name
+        required: false
+        type: string
+        default: GR Repaker
+      release_name:
+        description: Release announcement title
+        required: true
+        type: string
+      release_tag:
+        description: Version number (example v2.2.0)
+        required: false
+        type: string
+      release_url:
+        description: Release or download URL
+        required: false
+        type: string
+      release_notes:
+        description: Release notes or announcement message
+        required: false
+        type: string
+
 permissions:
   contents: read
 
@@ -17,50 +41,93 @@ jobs:
       - name: Send Discord announcement
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
-          RELEASE_NAME: ${{ github.event.release.name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_URL: ${{ github.event.release.html_url }}
-          RELEASE_NOTES: ${{ github.event.release.body }}
-          PROJECT_NAME: ${{ github.event.repository.name }}
+
+          EVENT_NAME: ${{ github.event_name }}
+
+          AUTO_RELEASE_NAME: ${{ github.event.release.name }}
+          AUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          AUTO_RELEASE_URL: ${{ github.event.release.html_url }}
+          AUTO_RELEASE_NOTES: ${{ github.event.release.body }}
+          AUTO_PROJECT_NAME: ${{ github.event.repository.name }}
+
+          MANUAL_RELEASE_NAME: ${{ inputs.release_name }}
+          MANUAL_RELEASE_TAG: ${{ inputs.release_tag }}
+          MANUAL_RELEASE_URL: ${{ inputs.release_url }}
+          MANUAL_RELEASE_NOTES: ${{ inputs.release_notes }}
+          MANUAL_PROJECT_NAME: ${{ inputs.project_name }}
+
         run: |
           python - <<'PY'
           import json
           import os
+          import sys
           import urllib.request
+          import urllib.error
+
+          event = os.environ["EVENT_NAME"]
+
+          if event == "workflow_dispatch":
+              project_name = os.environ.get("MANUAL_PROJECT_NAME") or "GR Repaker"
+              release_name = os.environ.get("MANUAL_RELEASE_NAME") or "New Release"
+              release_tag = os.environ.get("MANUAL_RELEASE_TAG") or "Latest"
+              release_url = os.environ.get("MANUAL_RELEASE_URL") or ""
+              release_notes = os.environ.get("MANUAL_RELEASE_NOTES") or "A new release is available."
+          else:
+              project_name = os.environ.get("AUTO_PROJECT_NAME") or "GR Repaker"
+              release_name = os.environ.get("AUTO_RELEASE_NAME") or ""
+              release_tag = os.environ.get("AUTO_RELEASE_TAG") or "Latest"
+              release_url = os.environ.get("AUTO_RELEASE_URL") or ""
+              release_notes = os.environ.get("AUTO_RELEASE_NOTES") or "A new release is available."
+
+          webhook = os.environ.get("DISCORD_WEBHOOK")
+
+          if not webhook:
+              print("ERROR: DISCORD_RELEASE_WEBHOOK secret is missing.")
+              sys.exit(1)
+
+          embed = {
+              "title": release_name or release_tag,
+              "description": release_notes[:4000],
+              "fields": [
+                  {
+                      "name": "Project",
+                      "value": project_name[:1024],
+                      "inline": True
+                  },
+                  {
+                      "name": "Version",
+                      "value": release_tag[:1024],
+                      "inline": True
+                  }
+              ],
+              "footer": {
+                  "text": "GR Studios AI LLC"
+              }
+          }
+
+          if release_url:
+              embed["url"] = release_url
 
           payload = {
               "username": "GR Studios AI Releases",
-              "embeds": [{
-                  "title": os.environ["RELEASE_NAME"] or os.environ["RELEASE_TAG"],
-                  "url": os.environ["RELEASE_URL"],
-                  "description": (
-                      (os.environ.get("RELEASE_NOTES") or "A new release is available.")[:4000]
-                  ),
-                  "fields": [
-                      {
-                          "name": "Project",
-                          "value": os.environ["PROJECT_NAME"],
-                          "inline": True
-                      },
-                      {
-                          "name": "Version",
-                          "value": os.environ["RELEASE_TAG"],
-                          "inline": True
-                      }
-                  ],
-                  "footer": {
-                      "text": "GR Studios AI LLC"
-                  }
-              }]
+              "embeds": [embed]
           }
 
           request = urllib.request.Request(
-              os.environ["DISCORD_WEBHOOK"],
+              webhook,
               data=json.dumps(payload).encode("utf-8"),
               headers={"Content-Type": "application/json"},
               method="POST"
           )
 
-          with urllib.request.urlopen(request, timeout=20) as response:
-              print("Discord announcement sent:", response.status)
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  print("Discord announcement sent:", response.status)
+          except urllib.error.HTTPError as error:
+              print("Discord webhook failed:", error.code)
+              print(error.read().decode("utf-8", errors="replace"))
+              sys.exit(1)
+          except Exception as error:
+              print("Discord announcement failed:", str(error))
+              sys.exit(1)
           PY
