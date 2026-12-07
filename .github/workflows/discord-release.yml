@@ -147,7 +147,7 @@ jobs:
               except Exception:
                   return False
 
-          def api_get(url, token=None):
+          def api_get(url, token=None, stage="Discord API"):
               headers = {
                   "User-Agent": USER_AGENT,
                   "Accept": "application/json"
@@ -162,93 +162,131 @@ jobs:
                   method="GET"
               )
 
-              with urllib.request.urlopen(
-                  request,
-                  timeout=30
-              ) as response:
-                  return json.loads(
-                      response.read().decode("utf-8")
+              try:
+                  with urllib.request.urlopen(
+                      request,
+                      timeout=30
+                  ) as response:
+                      return json.loads(
+                          response.read().decode("utf-8")
+                      )
+
+              except urllib.error.HTTPError as error:
+                  response_body = error.read().decode(
+                      "utf-8",
+                      errors="replace"
                   )
 
+                  print(f"Discord API error during: {stage}")
+                  print(f"HTTP status: {error.code}")
+                  print(f"Discord response: {response_body}")
+
+                  raise RuntimeError(
+                      f"{stage} failed with HTTP {error.code}"
+                  ) from error
+
           def get_discord_server_icon(webhook, bot_token):
-              # Read webhook information directly from Discord.
-              # This endpoint returns the guild_id for the server.
-              webhook_info = api_get(webhook)
+              # First, retrieve the webhook's server ID.
+              try:
+                  webhook_info = api_get(
+                      webhook,
+                      stage="Retrieving Discord webhook information"
+                  )
+              except Exception as error:
+                  raise RuntimeError(
+                      "Could not retrieve Discord webhook information. "
+                      "Check the DISCORD_RELEASE_WEBHOOK secret."
+                  ) from error
 
               guild_id = webhook_info.get("guild_id")
 
               if not guild_id:
-                  raise RuntimeError(
-                      "Discord did not return a guild_id for this webhook."
+                  print(
+                      "WARNING: Discord did not return a server ID "
+                      "for this webhook."
                   )
+                  return "", "Discord Server"
+
+              print(f"Discord server ID retrieved: {guild_id}")
 
               if not bot_token:
-                  raise RuntimeError(
-                      "DISCORD_BOT_TOKEN is missing. "
-                      "A bot token is required to retrieve the server icon."
+                  print(
+                      "WARNING: DISCORD_BOT_TOKEN is missing. "
+                      "The announcement will be sent without the server icon."
                   )
+                  return "", "Discord Server"
 
-              # Retrieve the actual Discord server object.
-              guild_info = api_get(
-                  f"https://discord.com/api/v10/guilds/{guild_id}",
-                  bot_token
+              # Retrieve the actual server using the bot token.
+              try:
+                  guild_info = api_get(
+                      f"https://discord.com/api/v10/guilds/{guild_id}",
+                      token=bot_token,
+                      stage="Retrieving Discord server information"
+                  )
+              except Exception as error:
+                  print(
+                      "WARNING: Could not retrieve the Discord server "
+                      "icon. The announcement will continue without it."
+                  )
+                  print(f"Reason: {error}")
+                  return "", "Discord Server"
+
+              server_name = guild_info.get(
+                  "name",
+                  "Discord Server"
               )
 
               icon_hash = guild_info.get("icon")
+
+              print(f"Discord server found: {server_name}")
 
               if not icon_hash:
                   print(
                       "WARNING: The Discord server has no custom icon."
                   )
-                  return "", guild_info.get("name", "Discord Server")
+                  return "", server_name
 
-              # Preserve animated server icons when Discord provides one.
               extension = (
                   "gif" if icon_hash.startswith("a_") else "png"
               )
 
               icon_url = (
-                  "https://cdn.discordapp.com/icons/"
+                  f"https://cdn.discordapp.com/icons/"
                   f"{guild_id}/{icon_hash}.{extension}?size=256"
               )
 
-              print(
-                  "Successfully retrieved the actual Discord server icon."
-              )
+              print("Actual Discord server icon retrieved successfully.")
 
-              return icon_url, guild_info.get(
-                  "name",
-                  "Discord Server"
-              )
+              return icon_url, server_name
 
           def clean_text(value):
               value = value or ""
 
               value = re.sub(
-                  r'^\s{0,3}#{1,6}\s*',
-                  '',
+                  r"^\s{0,3}#{1,6}\s*",
+                  "",
                   value,
                   flags=re.MULTILINE
               )
 
-              value = re.sub(r'\*\*(.*?)\*\*', r'\1', value)
-              value = re.sub(r'__(.*?)__', r'\1', value)
+              value = re.sub(r"\*\*(.*?)\*\*", r"\1", value)
+              value = re.sub(r"__(.*?)__", r"\1", value)
 
               value = re.sub(
-                  r'(?<!\*)\*([^*\n]+)\*(?!\*)',
-                  r'\1',
+                  r"(?<!\*)\*([^*\n]+)\*(?!\*)",
+                  r"\1",
                   value
               )
 
               value = re.sub(
-                  r'(?<!_)_([^_\n]+)_(?!_)',
-                  r'\1',
+                  r"(?<!_)_([^_\n]+)_(?!_)",
+                  r"\1",
                   value
               )
 
-              value = re.sub(r'`([^`]+)`', r'\1', value)
-              value = re.sub(r'~~(.*?)~~', r'\1', value)
-              value = re.sub(r'\n{3,}', '\n\n', value)
+              value = re.sub(r"`([^`]+)`", r"\1", value)
+              value = re.sub(r"~~(.*?)~~", r"\1", value)
+              value = re.sub(r"\n{3,}", "\n\n", value)
 
               return value.strip()
 
@@ -265,7 +303,7 @@ jobs:
                   return label or "Download"
 
               value = re.sub(
-                  r'\[([^\]]+)\]\((https?://[^)\s]+)\)',
+                  r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
                   markdown_link,
                   value or ""
               )
@@ -279,7 +317,7 @@ jobs:
                   return ""
 
               value = re.sub(
-                  r'https?://[^\s<>]+',
+                  r"https?://[^\s<>]+",
                   plain_link,
                   value
               )
@@ -300,27 +338,37 @@ jobs:
               ]
 
           def add_section(lines, heading, entries, links):
-              if not entries:
-                  return
-
-              lines.append(f"**{heading}**")
+              cleaned_entries = []
 
               for entry in entries:
                   cleaned, found_links = extract_links(entry)
                   links.extend(found_links)
 
                   if cleaned:
-                      lines.append(f"• {cleaned}")
+                      cleaned_entries.append(cleaned)
+
+              if not cleaned_entries:
+                  return
+
+              lines.append(f"**{heading}**")
+
+              for entry in cleaned_entries:
+                  lines.append(f"• {entry}")
 
               lines.append("")
 
-          # Environment configuration.
+          # --------------------------------------------------
+          # ENVIRONMENT CONFIGURATION
+          # --------------------------------------------------
+
           webhook = os.environ.get(
-              "DISCORD_WEBHOOK", ""
+              "DISCORD_WEBHOOK",
+              ""
           ).strip()
 
           bot_token = os.environ.get(
-              "DISCORD_BOT_TOKEN", ""
+              "DISCORD_BOT_TOKEN",
+              ""
           ).strip()
 
           event = os.environ.get("EVENT_NAME", "")
@@ -352,40 +400,48 @@ jobs:
                   "The supplied webhook is not a Discord webhook."
               )
 
-          # Retrieve the real server icon from Discord.
+          # Retrieve the actual Discord server icon.
           logo_url, discord_server_name = (
               get_discord_server_icon(webhook, bot_token)
           )
 
-          # AUTOMATIC RELEASE.
+          # --------------------------------------------------
+          # AUTOMATIC RELEASE
+          # --------------------------------------------------
+
           if event == "release":
               project = (
                   os.environ.get(
-                      "AUTO_PROJECT_NAME", ""
+                      "AUTO_PROJECT_NAME",
+                      ""
                   ).strip()
                   or repository.split("/")[-1]
               )
 
               release_name = (
                   os.environ.get(
-                      "AUTO_RELEASE_NAME", ""
+                      "AUTO_RELEASE_NAME",
+                      ""
                   ).strip()
                   or "Software Release Announcement"
               )
 
               version = (
                   os.environ.get(
-                      "AUTO_RELEASE_TAG", ""
+                      "AUTO_RELEASE_TAG",
+                      ""
                   ).strip()
                   or "Latest"
               )
 
               release_url = os.environ.get(
-                  "AUTO_RELEASE_URL", ""
+                  "AUTO_RELEASE_URL",
+                  ""
               ).strip()
 
               body = os.environ.get(
-                  "AUTO_RELEASE_BODY", ""
+                  "AUTO_RELEASE_BODY",
+                  ""
               ).strip()
 
               whats_new = []
@@ -412,7 +468,8 @@ jobs:
                           release_notes.append(line.strip())
 
               raw_date = os.environ.get(
-                  "AUTO_RELEASE_DATE", ""
+                  "AUTO_RELEASE_DATE",
+                  ""
               ).strip()
 
               if raw_date:
@@ -422,31 +479,43 @@ jobs:
               else:
                   published_at = datetime.now(timezone.utc)
 
-          # MANUAL RELEASE.
+              if published_at.tzinfo is None:
+                  published_at = published_at.replace(
+                      tzinfo=timezone.utc
+                  )
+
+          # --------------------------------------------------
+          # MANUAL RELEASE
+          # --------------------------------------------------
+
           elif event == "workflow_dispatch":
               project = (
                   os.environ.get(
-                      "MANUAL_PROJECT_NAME", ""
+                      "MANUAL_PROJECT_NAME",
+                      ""
                   ).strip()
                   or "GR Repaker"
               )
 
               release_name = (
                   os.environ.get(
-                      "MANUAL_RELEASE_NAME", ""
+                      "MANUAL_RELEASE_NAME",
+                      ""
                   ).strip()
                   or "Software Release Announcement"
               )
 
               version = (
                   os.environ.get(
-                      "MANUAL_RELEASE_TAG", ""
+                      "MANUAL_RELEASE_TAG",
+                      ""
                   ).strip()
                   or "Latest"
               )
 
               release_url = os.environ.get(
-                  "MANUAL_RELEASE_URL", ""
+                  "MANUAL_RELEASE_URL",
+                  ""
               ).strip()
 
               whats_new = get_entries("WHATS_NEW")
@@ -459,7 +528,10 @@ jobs:
                   f"Unsupported GitHub event: {event}"
               )
 
-          # Release URL fallback.
+          # --------------------------------------------------
+          # RELEASE URL
+          # --------------------------------------------------
+
           if not valid_url(release_url):
               if version != "Latest":
                   release_url = (
@@ -470,7 +542,10 @@ jobs:
                       f"{server_url}/{repository}/releases"
                   )
 
-          # Central Time formatting.
+          # --------------------------------------------------
+          # CENTRAL TIME
+          # --------------------------------------------------
+
           central_date = published_at.astimezone(CENTRAL_TIME)
 
           date_text = central_date.strftime("%B %d, %Y")
@@ -484,7 +559,10 @@ jobs:
               timezone.utc
           ).isoformat()
 
-          # Construct ONE announcement description.
+          # --------------------------------------------------
+          # BUILD ONE ANNOUNCEMENT DESCRIPTION
+          # --------------------------------------------------
+
           description_lines = [
               "We're excited to announce a new release!",
               "",
@@ -510,16 +588,6 @@ jobs:
               collected_links
           )
 
-          if not whats_new and not release_notes:
-              description_lines.extend([
-                  "**What's New**",
-                  "New release available.",
-                  "",
-                  "**Release Notes**",
-                  "Check out the full release details, changes, and available downloads using the release link below.",
-                  ""
-              ])
-
           description_lines.extend([
               "**Download / Release**",
               f"[GitHub Release]({release_url})",
@@ -530,7 +598,10 @@ jobs:
 
           for label, url in collected_links:
               if valid_url(url) and url not in added_urls:
-                  safe_label = label.replace("[", "").replace("]", "")
+                  safe_label = (
+                      label.replace("[", "")
+                      .replace("]", "")
+                  )
 
                   description_lines.append(
                       f"[{safe_label}]({url})"
@@ -540,7 +611,8 @@ jobs:
 
           description_lines.extend([
               "",
-              "Thank you for supporting GR Studios AI LLC and our software projects!",
+              "Thank you for supporting GR Studios AI LLC "
+              "and our software projects!",
               "Where Imagination Meets Intelligence."
           ])
 
@@ -552,7 +624,10 @@ jobs:
                   "embed description limit. Shorten the release entries."
               )
 
-          # EXACTLY ONE EMBED.
+          # --------------------------------------------------
+          # EXACTLY ONE EMBED
+          # --------------------------------------------------
+
           embed = {
               "title": (
                   "GR Studios AI LLC — Software Release Announcement"
@@ -575,7 +650,10 @@ jobs:
 
               embed["footer"]["icon_url"] = logo_url
 
-          # One webhook message, one embed.
+          # --------------------------------------------------
+          # ONE WEBHOOK MESSAGE
+          # --------------------------------------------------
+
           payload = {
               "username": "GR Studios AI Releases",
               "content": "@everyone",
@@ -585,7 +663,7 @@ jobs:
               "embeds": [embed]
           }
 
-          # Use the same actual Discord server icon as webhook avatar.
+          # Use the same actual Discord server icon as the avatar.
           if logo_url:
               payload["avatar_url"] = logo_url
 
@@ -602,6 +680,10 @@ jobs:
               method="POST"
           )
 
+          # --------------------------------------------------
+          # SEND ANNOUNCEMENT
+          # --------------------------------------------------
+
           try:
               with urllib.request.urlopen(
                   request,
@@ -617,9 +699,10 @@ jobs:
               print(f"Project: {project}")
               print(f"Version: {version}")
               print(f"Discord server: {discord_server_name}")
+
               print(
                   "Actual server icon retrieved: "
-                  + ("Yes" if logo_url else "No custom icon")
+                  + ("Yes" if logo_url else "No")
               )
 
           except urllib.error.HTTPError as error:
@@ -631,10 +714,12 @@ jobs:
               print(
                   f"Discord webhook failed: HTTP {error.code}"
               )
-              print(response_body)
+              print(f"Discord response: {response_body}")
+
               sys.exit(1)
 
           except Exception as error:
               print(f"Discord webhook failed: {error}")
               sys.exit(1)
+
           PY
