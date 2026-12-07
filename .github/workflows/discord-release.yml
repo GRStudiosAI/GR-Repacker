@@ -137,7 +137,6 @@ jobs:
           def valid_url(value):
               if not value:
                   return False
-
               try:
                   parsed = urlsplit(value.strip())
                   return (
@@ -177,7 +176,7 @@ jobs:
                       errors="replace"
                   )
 
-                  print(f"Discord API error during: {stage}")
+                  print(f"Discord API stage: {stage}")
                   print(f"HTTP status: {error.code}")
                   print(f"Discord response: {response_body}")
 
@@ -185,79 +184,63 @@ jobs:
                       f"{stage} failed with HTTP {error.code}"
                   ) from error
 
-          def get_discord_server_icon(webhook, bot_token):
-              # First, retrieve the webhook's server ID.
-              try:
-                  webhook_info = api_get(
-                      webhook,
-                      stage="Retrieving Discord webhook information"
-                  )
-              except Exception as error:
+          def get_discord_server(webhook, bot_token):
+              if not bot_token:
                   raise RuntimeError(
-                      "Could not retrieve Discord webhook information. "
-                      "Check the DISCORD_RELEASE_WEBHOOK secret."
-                  ) from error
+                      "DISCORD_BOT_TOKEN is missing. "
+                      "The server icon requires the bot token."
+                  )
+
+              # Retrieve the actual webhook and its associated server.
+              webhook_info = api_get(
+                  webhook,
+                  stage="Retrieving webhook information"
+              )
 
               guild_id = webhook_info.get("guild_id")
 
               if not guild_id:
-                  print(
-                      "WARNING: Discord did not return a server ID "
-                      "for this webhook."
+                  raise RuntimeError(
+                      "Discord did not return a guild_id. "
+                      "This must be a server webhook."
                   )
-                  return "", "Discord Server"
 
-              print(f"Discord server ID retrieved: {guild_id}")
+              print(f"Webhook server ID: {guild_id}")
 
-              if not bot_token:
-                  print(
-                      "WARNING: DISCORD_BOT_TOKEN is missing. "
-                      "The announcement will be sent without the server icon."
-                  )
-                  return "", "Discord Server"
-
-              # Retrieve the actual server using the bot token.
-              try:
-                  guild_info = api_get(
-                      f"https://discord.com/api/v10/guilds/{guild_id}",
-                      token=bot_token,
-                      stage="Retrieving Discord server information"
-                  )
-              except Exception as error:
-                  print(
-                      "WARNING: Could not retrieve the Discord server "
-                      "icon. The announcement will continue without it."
-                  )
-                  print(f"Reason: {error}")
-                  return "", "Discord Server"
+              # Retrieve the actual Discord server.
+              guild_info = api_get(
+                  f"https://discord.com/api/v10/guilds/{guild_id}",
+                  token=bot_token,
+                  stage="Retrieving actual Discord server"
+              )
 
               server_name = guild_info.get(
                   "name",
                   "Discord Server"
               )
 
-              icon_hash = guild_info.get("icon")
+              server_icon = guild_info.get("icon")
 
-              print(f"Discord server found: {server_name}")
-
-              if not icon_hash:
-                  print(
-                      "WARNING: The Discord server has no custom icon."
+              if not server_icon:
+                  raise RuntimeError(
+                      f"Discord returned server '{server_name}', "
+                      "but its icon field was empty."
                   )
-                  return "", server_name
 
               extension = (
-                  "gif" if icon_hash.startswith("a_") else "png"
+                  "gif" if server_icon.startswith("a_") else "png"
               )
 
-              icon_url = (
-                  f"https://cdn.discordapp.com/icons/"
-                  f"{guild_id}/{icon_hash}.{extension}?size=256"
+              server_image_url = (
+                  "https://cdn.discordapp.com/icons/"
+                  f"{guild_id}/{server_icon}.{extension}?size=256"
               )
 
-              print("Actual Discord server icon retrieved successfully.")
+              print(f"Discord server: {server_name}")
+              print("Actual Discord server icon retrieved.")
+              print(f"Server icon URL: {server_image_url}")
 
-              return icon_url, server_name
+              return server_name, server_image_url
 
           def clean_text(value):
               value = value or ""
@@ -358,7 +341,7 @@ jobs:
               lines.append("")
 
           # --------------------------------------------------
-          # ENVIRONMENT CONFIGURATION
+          # CONFIGURATION
           # --------------------------------------------------
 
           webhook = os.environ.get(
@@ -400,9 +383,12 @@ jobs:
                   "The supplied webhook is not a Discord webhook."
               )
 
-          # Retrieve the actual Discord server icon.
-          logo_url, discord_server_name = (
-              get_discord_server_icon(webhook, bot_token)
+          # --------------------------------------------------
+          # GET ACTUAL DISCORD SERVER AND SERVER ICON
+          # --------------------------------------------------
+
+          discord_server_name, server_image_url = (
+              get_discord_server(webhook, bot_token)
           )
 
           # --------------------------------------------------
@@ -560,7 +546,7 @@ jobs:
           ).isoformat()
 
           # --------------------------------------------------
-          # BUILD ONE ANNOUNCEMENT DESCRIPTION
+          # ANNOUNCEMENT DESCRIPTION
           # --------------------------------------------------
 
           description_lines = [
@@ -625,7 +611,7 @@ jobs:
               )
 
           # --------------------------------------------------
-          # EXACTLY ONE EMBED
+          # SINGLE PURPLE EMBED
           # --------------------------------------------------
 
           embed = {
@@ -634,38 +620,40 @@ jobs:
               ),
               "description": description,
               "color": PURPLE,
+
+              # ACTUAL SERVER ICON ON THE RIGHT SIDE
+              "thumbnail": {
+                  "url": server_image_url
+              },
+
               "footer": {
                   "text": (
                       f"{SERVER_NAME} • {date_text} • {time_text}"
-                  )
+                  ),
+                  "icon_url": server_image_url
               },
+
               "timestamp": timestamp
           }
 
-          # Actual Discord server icon on the right.
-          if logo_url:
-              embed["thumbnail"] = {
-                  "url": logo_url
-              }
-
-              embed["footer"]["icon_url"] = logo_url
-
           # --------------------------------------------------
-          # ONE WEBHOOK MESSAGE
+          # SINGLE WEBHOOK MESSAGE
           # --------------------------------------------------
 
           payload = {
               "username": "GR Studios AI Releases",
+
+              # ACTUAL DISCORD SERVER ICON AS WEBHOOK AVATAR
+              "avatar_url": server_image_url,
+
               "content": "@everyone",
+
               "allowed_mentions": {
                   "parse": ["everyone"]
               },
+
               "embeds": [embed]
           }
-
-          # Use the same actual Discord server icon as the avatar.
-          if logo_url:
-              payload["avatar_url"] = logo_url
 
           request = urllib.request.Request(
               webhook,
@@ -699,11 +687,7 @@ jobs:
               print(f"Project: {project}")
               print(f"Version: {version}")
               print(f"Discord server: {discord_server_name}")
-
-              print(
-                  "Actual server icon retrieved: "
-                  + ("Yes" if logo_url else "No")
-              )
+              print("Server icon used: Yes")
 
           except urllib.error.HTTPError as error:
               response_body = error.read().decode(
